@@ -573,15 +573,13 @@ func (h *Handler) handleWebSearchRequest(w http.ResponseWriter, req *ClaudeReque
 		"content":       content,
 		"stop_reason":   "end_turn",
 		"stop_sequence": nil,
-		"usage": map[string]interface{}{
-			"input_tokens":                inputTokens,
-			"output_tokens":               outputTokens,
-			"cache_creation_input_tokens": 0,
-			"cache_read_input_tokens":     0,
-			"server_tool_use": map[string]interface{}{
+		"usage": func() map[string]interface{} {
+			usage := claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens))
+			usage["server_tool_use"] = map[string]interface{}{
 				"web_search_requests": 1,
-			},
-		},
+			}
+			return usage
+		}(),
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -620,12 +618,7 @@ func (h *Handler) streamWebSearchSSE(
 			"content":       []interface{}{},
 			"stop_reason":   nil,
 			"stop_sequence": nil,
-			"usage": map[string]interface{}{
-				"input_tokens":                inputTokens,
-				"output_tokens":               0,
-				"cache_creation_input_tokens": 0,
-				"cache_read_input_tokens":     0,
-			},
+			"usage":         claudeUsageMap(highCacheClaudeUsage(inputTokens, 0)),
 		},
 	})
 
@@ -699,12 +692,13 @@ func (h *Handler) streamWebSearchSSE(
 	h.sendSSE(w, flusher, "message_delta", map[string]interface{}{
 		"type":  "message_delta",
 		"delta": map[string]interface{}{"stop_reason": "end_turn"},
-		"usage": map[string]interface{}{
-			"output_tokens": outputTokens,
-			"server_tool_use": map[string]interface{}{
+		"usage": func() map[string]interface{} {
+			usage := claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens))
+			usage["server_tool_use"] = map[string]interface{}{
 				"web_search_requests": 1,
-			},
-		},
+			}
+			return usage
+		}(),
 	})
 	h.sendSSE(w, flusher, "message_stop", map[string]interface{}{
 		"type": "message_stop",
