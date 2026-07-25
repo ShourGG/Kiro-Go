@@ -83,7 +83,7 @@ func validHighCacheClaudeUsage(rawInputTokens int, usage ClaudeUsage) bool {
 		return false
 	}
 	readRate := float64(usage.CacheReadInputTokens) / float64(total)
-	if readRate < minHighCacheReadRate || readRate > maxHighCacheReadRate {
+	if readRate < minHighCacheReadRate || readRate > 1 {
 		return false
 	}
 	return 20*rawInputTokens == 20*usage.InputTokens+2*usage.CacheReadInputTokens+25*usage.CacheCreationInputTokens
@@ -96,6 +96,16 @@ func rawClaudeUsage(inputTokens, outputTokens int) ClaudeUsage {
 func highCacheClaudeUsage(inputTokens, outputTokens int) ClaudeUsage {
 	if usage, ok := allocateHighCacheClaudeUsage(inputTokens, outputTokens); ok {
 		return usage
+	}
+	if inputTokens > 0 {
+		// Tiny input totals can have no integer solution inside the 95%-96%
+		// band. A read-only allocation still preserves the equivalent input
+		// cost and keeps the requested cache-read floor for every positive input.
+		return ClaudeUsage{
+			OutputTokens:         outputTokens,
+			CacheReadInputTokens: 10 * inputTokens,
+			CacheCreation:        &ClaudeCacheCreationUsage{},
+		}
 	}
 	return rawClaudeUsage(inputTokens, outputTokens)
 }

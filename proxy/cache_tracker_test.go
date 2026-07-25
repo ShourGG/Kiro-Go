@@ -74,6 +74,45 @@ func TestBuildClaudeUsageMapIncludesCacheFields(t *testing.T) {
 	}
 }
 
+func TestPromptCacheTracksRequestsWithoutCacheControl(t *testing.T) {
+	tracker := newPromptCacheTracker(time.Hour)
+	req := &ClaudeRequest{
+		Model:    "claude-sonnet-4.5",
+		System:   strings.Repeat("stable system prompt ", 500),
+		Messages: []ClaudeMessage{{Role: "user", Content: "repeat this stable request"}},
+	}
+	profile := tracker.BuildClaudeProfile(req, 4096)
+	if profile == nil {
+		t.Fatal("expected default prompt-cache profile without cache_control")
+	}
+	tracker.Update("acct", profile)
+	usage := tracker.Compute("acct", profile)
+	if usage.CacheReadInputTokens == 0 {
+		t.Fatalf("expected read after update, got %+v", usage)
+	}
+	stats := tracker.Stats()
+	if stats.Hits != 1 || stats.Entries == 0 {
+		t.Fatalf("unexpected tracker stats: %+v", stats)
+	}
+}
+
+func TestPromptCacheEvictsLeastRecentlyUsedEntry(t *testing.T) {
+	tracker := newPromptCacheTracker(time.Hour)
+	tracker.maxEntriesPerAccount = 1
+	build := func(text string) *promptCacheProfile {
+		return tracker.BuildClaudeProfile(&ClaudeRequest{
+			Model:    "claude-sonnet-4.5",
+			Messages: []ClaudeMessage{{Role: "user", Content: strings.Repeat(text, 1200)}},
+		}, 8192)
+	}
+	first, second := build("first"), build("second")
+	tracker.Update("acct", first)
+	tracker.Update("acct", second)
+	if stats := tracker.Stats(); stats.Entries != 1 || stats.Evictions != 1 {
+		t.Fatalf("expected one LRU eviction, got %+v", stats)
+	}
+}
+
 // TestPromptCacheStableAcrossBillingHeaderDrift verifies that Claude Code's
 // per-request "x-anthropic-billing-header: cc_version=...; cch=...;" system
 // block (whose content drifts on every request) does not break cache hits.

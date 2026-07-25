@@ -22,6 +22,7 @@ type AccountPool struct {
 	errorCounts    map[string]int             // 连续错误计数
 	modelLists     map[string]map[string]bool // accountID → set of modelIDs (from ListAvailableModels)
 	activeRequests map[string]int             // accountID → active upstream requests
+	cacheAffinity  *cacheAffinity
 }
 
 var (
@@ -37,6 +38,7 @@ func GetPool() *AccountPool {
 			errorCounts:    make(map[string]int),
 			modelLists:     make(map[string]map[string]bool),
 			activeRequests: make(map[string]int),
+			cacheAffinity:  newCacheAffinity(),
 		}
 		pool.Reload()
 	})

@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 )
 
 const defaultPromptCacheTTL = 5 * time.Minute
+const defaultPromptCacheEntriesPerAccount = 2048
 
 // Anthropic requires cached prefixes to reach a minimum token count before
 // caching takes effect. Breakpoints below this threshold are excluded from
@@ -48,14 +50,26 @@ func minCacheableTokensForModel(model string) int {
 }
 
 type promptCacheEntry struct {
-	ExpiresAt time.Time
-	TTL       time.Duration
+	ExpiresAt  time.Time
+	TTL        time.Duration
+	LastAccess time.Time
 }
 
 type promptCacheTracker struct {
-	mu               sync.Mutex
-	entriesByAccount map[string]map[[32]byte]promptCacheEntry
-	maxSupportedTTL  time.Duration
+	mu                   sync.Mutex
+	entriesByAccount     map[string]map[[32]byte]promptCacheEntry
+	maxSupportedTTL      time.Duration
+	maxEntriesPerAccount int
+	hits                 uint64
+	misses               uint64
+	evictions            uint64
+}
+
+type PromptCacheStats struct {
+	Entries   int    `json:"entries"`
+	Hits      uint64 `json:"hits"`
+	Misses    uint64 `json:"misses"`
+	Evictions uint64 `json:"evictions"`
 }
 
 func newPromptCacheTracker(maxTTL time.Duration) *promptCacheTracker {
@@ -63,9 +77,25 @@ func newPromptCacheTracker(maxTTL time.Duration) *promptCacheTracker {
 		maxTTL = defaultPromptCacheTTL
 	}
 	return &promptCacheTracker{
-		entriesByAccount: make(map[string]map[[32]byte]promptCacheEntry),
-		maxSupportedTTL:  maxTTL,
+		entriesByAccount:     make(map[string]map[[32]byte]promptCacheEntry),
+		maxSupportedTTL:      maxTTL,
+		maxEntriesPerAccount: defaultPromptCacheEntriesPerAccount,
 	}
+}
+
+// cacheAffinityKey hashes stable prompt material so the pool can keep a
+// reusable prompt prefix on the same upstream account without retaining text.
+func cacheAffinityKey(req *ClaudeRequest) string {
+	if req == nil {
+		return ""
+	}
+	value := map[string]interface{}{
+		"model":  req.Model,
+		"system": req.System,
+		"tools":  req.Tools,
+	}
+	sum := sha256.Sum256([]byte(canonicalizeCacheValue(value)))
+	return hex.EncodeToString(sum[:])
 }
 
 func (t *promptCacheTracker) BuildClaudeProfile(req *ClaudeRequest, totalInputTokens int) *promptCacheProfile {
@@ -93,8 +123,14 @@ func (t *promptCacheTracker) BuildClaudeProfile(req *ClaudeRequest, totalInputTo
 		if block.TTL > 0 {
 			breakpointTTL = block.TTL
 			activeTTL = block.TTL
-		} else if block.IsMessageEnd && activeTTL > 0 {
+		} else if block.IsMessageEnd {
+			// Kiro does not expose Anthropic cache_control upstream. Track each
+			// completed message with the default TTL so identical conversational
+			// prefixes can remain on the same account even when clients omit it.
 			breakpointTTL = activeTTL
+			if breakpointTTL <= 0 {
+				breakpointTTL = defaultPromptCacheTTL
+			}
 		}
 
 		if breakpointTTL <= 0 {
@@ -141,6 +177,7 @@ func (t *promptCacheTracker) Compute(accountID string, profile *promptCacheProfi
 
 	entries := t.entriesByAccount[accountID]
 	if len(entries) == 0 {
+		t.misses++
 		// First request for this account: report creation only if above threshold.
 		effectiveCreation := lastTokens
 		if effectiveCreation < minTokens {
@@ -175,12 +212,18 @@ func (t *promptCacheTracker) Compute(accountID string, profile *promptCacheProfi
 			continue
 		}
 		entry.ExpiresAt = now.Add(entry.TTL)
+		entry.LastAccess = now
 		entries[breakpoint.Fingerprint] = entry
 		matchedTokens = minInt(breakpoint.CumulativeTokens, profile.TotalInputTokens)
 		if matchedTokens > lastTokens {
 			matchedTokens = lastTokens
 		}
 		break
+	}
+	if matchedTokens > 0 {
+		t.hits++
+	} else {
+		t.misses++
 	}
 
 	creation := maxInt(lastTokens-matchedTokens, 0)
@@ -216,10 +259,44 @@ func (t *promptCacheTracker) Update(accountID string, profile *promptCacheProfil
 			continue
 		}
 		entries[breakpoint.Fingerprint] = promptCacheEntry{
-			ExpiresAt: now.Add(breakpoint.TTL),
-			TTL:       breakpoint.TTL,
+			ExpiresAt:  now.Add(breakpoint.TTL),
+			TTL:        breakpoint.TTL,
+			LastAccess: now,
 		}
 	}
+	t.evictAccountOverflowLocked(accountID)
+}
+
+func (t *promptCacheTracker) evictAccountOverflowLocked(accountID string) {
+	entries := t.entriesByAccount[accountID]
+	for len(entries) > t.maxEntriesPerAccount {
+		var oldest [32]byte
+		var oldestTime time.Time
+		found := false
+		for fingerprint, entry := range entries {
+			if !found || entry.LastAccess.Before(oldestTime) {
+				oldest, oldestTime, found = fingerprint, entry.LastAccess, true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(entries, oldest)
+		t.evictions++
+	}
+}
+
+func (t *promptCacheTracker) Stats() PromptCacheStats {
+	if t == nil {
+		return PromptCacheStats{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	entries := 0
+	for _, accountEntries := range t.entriesByAccount {
+		entries += len(accountEntries)
+	}
+	return PromptCacheStats{Entries: entries, Hits: t.hits, Misses: t.misses, Evictions: t.evictions}
 }
 
 func (t *promptCacheTracker) pruneExpiredLocked(now time.Time) {
