@@ -14,13 +14,14 @@ const tokenRefreshSkewSeconds int64 = 120
 
 // AccountPool 账号池
 type AccountPool struct {
-	mu            sync.RWMutex
-	accounts      []config.Account
-	totalAccounts int
-	currentIndex  uint64
-	cooldowns     map[string]time.Time       // 账号冷却时间
-	errorCounts   map[string]int             // 连续错误计数
-	modelLists    map[string]map[string]bool // accountID → set of modelIDs (from ListAvailableModels)
+	mu             sync.RWMutex
+	accounts       []config.Account
+	totalAccounts  int
+	currentIndex   uint64
+	cooldowns      map[string]time.Time       // 账号冷却时间
+	errorCounts    map[string]int             // 连续错误计数
+	modelLists     map[string]map[string]bool // accountID → set of modelIDs (from ListAvailableModels)
+	activeRequests map[string]int             // accountID → active upstream requests
 }
 
 var (
@@ -32,9 +33,10 @@ var (
 func GetPool() *AccountPool {
 	poolOnce.Do(func() {
 		pool = &AccountPool{
-			cooldowns:   make(map[string]time.Time),
-			errorCounts: make(map[string]int),
-			modelLists:  make(map[string]map[string]bool),
+			cooldowns:      make(map[string]time.Time),
+			errorCounts:    make(map[string]int),
+			modelLists:     make(map[string]map[string]bool),
+			activeRequests: make(map[string]int),
 		}
 		pool.Reload()
 	})
@@ -118,7 +120,7 @@ func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account
 		return acc
 	}
 
-		// 无可用账号，返回冷却时间最短的（排除额度用尽的，除非允许超额）
+	// 无可用账号，返回冷却时间最短的（排除额度用尽的，除非允许超额）
 	var best *config.Account
 	var earliest time.Time
 	for i := range p.accounts {
@@ -459,23 +461,27 @@ func (p *AccountPool) AvailableCount() int {
 }
 
 // UpdateStats 更新账号统计
-func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
+func (p *AccountPool) UpdateStats(id string, inputTokens, outputTokens int, credits float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var updated bool
-	var requestCount, errorCount, totalTokens int
+	var requestCount, errorCount, totalInputTokens, totalOutputTokens, totalTokens int
 	var totalCredits float64
 	var lastUsed int64
 	for i := range p.accounts {
 		if p.accounts[i].ID == id {
 			if !updated {
 				p.accounts[i].RequestCount++
-				p.accounts[i].TotalTokens += tokens
+				p.accounts[i].TotalInputTokens += inputTokens
+				p.accounts[i].TotalOutputTokens += outputTokens
+				p.accounts[i].TotalTokens += inputTokens + outputTokens
 				p.accounts[i].TotalCredits += credits
 				p.accounts[i].LastUsed = time.Now().Unix()
 
 				requestCount = p.accounts[i].RequestCount
 				errorCount = p.accounts[i].ErrorCount
+				totalInputTokens = p.accounts[i].TotalInputTokens
+				totalOutputTokens = p.accounts[i].TotalOutputTokens
 				totalTokens = p.accounts[i].TotalTokens
 				totalCredits = p.accounts[i].TotalCredits
 				lastUsed = p.accounts[i].LastUsed
@@ -484,14 +490,49 @@ func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
 			}
 			p.accounts[i].RequestCount = requestCount
 			p.accounts[i].ErrorCount = errorCount
+			p.accounts[i].TotalInputTokens = totalInputTokens
+			p.accounts[i].TotalOutputTokens = totalOutputTokens
 			p.accounts[i].TotalTokens = totalTokens
 			p.accounts[i].TotalCredits = totalCredits
 			p.accounts[i].LastUsed = lastUsed
 		}
 	}
 	if updated {
-		go config.UpdateAccountStats(id, requestCount, errorCount, totalTokens, totalCredits, lastUsed)
+		// Persist while holding the pool lock so a slower prior write cannot
+		// overwrite a newer cumulative token snapshot.
+		_ = config.UpdateAccountStats(id, requestCount, errorCount, totalInputTokens, totalOutputTokens, totalTokens, totalCredits, lastUsed)
 	}
+}
+
+// BeginRequest records one active upstream request. It is observational only and
+// never limits or changes account selection.
+func (p *AccountPool) BeginRequest(id string) {
+	p.mu.Lock()
+	if p.activeRequests == nil {
+		p.activeRequests = make(map[string]int)
+	}
+	p.activeRequests[id]++
+	p.mu.Unlock()
+}
+
+// EndRequest releases one active upstream request. Extra releases are ignored
+// so failed setup paths cannot make the displayed count negative.
+func (p *AccountPool) EndRequest(id string) {
+	p.mu.Lock()
+	if p.activeRequests[id] <= 1 {
+		delete(p.activeRequests, id)
+	} else {
+		p.activeRequests[id]--
+	}
+	p.mu.Unlock()
+}
+
+// ActiveConcurrency returns the current number of in-flight upstream requests
+// for an account. It does not impose a concurrency limit.
+func (p *AccountPool) ActiveConcurrency(id string) int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.activeRequests[id]
 }
 
 // GetAllAccounts 获取所有账号副本

@@ -16,7 +16,7 @@ If this project helps you, a Star would mean a lot.
 - Multi-account pool with round-robin load balancing
 - Auto token refresh, SSE streaming, Web admin panel
 - Multiple auth: AWS Builder ID, IAM Identity Center (Enterprise SSO), Microsoft Enterprise SSO, SSO Token, local cache, credentials JSON, Kiro API Key
-- Usage tracking, account import/export, i18n (CN / EN)
+- Per-account usage tracking (input, output, and total tokens), active request visibility, account import/export, i18n (CN / EN)
 - Support configuring outbound proxy (SOCKS5 / HTTP)
 
 ## Quick Start
@@ -24,28 +24,60 @@ If this project helps you, a Star would mean a lot.
 ### Docker Compose (Recommended)
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/ziyue67/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
 ```
 
-### Docker Run
+### Update Docker Deployment
+
+Your mounted `data` directory contains `config.json` and account data. Keep that volume or bind mount in place when updating.
+
+For Docker Compose deployments cloned from [`ziyue67/Kiro-Go`](https://github.com/ziyue67/Kiro-Go):
 
 ```bash
+cd Kiro-Go
+git pull
+docker compose up -d --build --force-recreate
+```
+
+For a `docker run` deployment built from this repository:
+
+```bash
+cd Kiro-Go
+git pull origin main
+docker build -t ziyue67/kiro-go:latest .
+docker stop kiro-go
+docker rm kiro-go
 docker run -d \
   --name kiro-go \
   -p 8080:8080 \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ziyue67/kiro-go:latest
+```
+
+The replacement container reuses the same `/app/data` mount, so accounts and settings are retained. Check startup logs with `docker logs -f kiro-go`.
+
+### Docker Run
+
+```bash
+docker build -t ziyue67/kiro-go:latest .
+docker run -d \
+  --name kiro-go \
+  -p 8080:8080 \
+  -e ADMIN_PASSWORD=your_secure_password \
+  -v /path/to/data:/app/data \
+  --restart unless-stopped \
+  ziyue67/kiro-go:latest
 ```
 
 ### Build from Source
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/ziyue67/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go

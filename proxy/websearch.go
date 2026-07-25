@@ -377,7 +377,9 @@ func (h *Handler) performWebSearch(model, query string) (*WebSearchResults, stri
 		}
 
 		toolUseID, mcpReq := createMcpRequest(query)
+		h.pool.BeginRequest(account.ID)
 		mcpResp, err := callMcpAPI(account, mcpReq)
+		h.pool.EndRequest(account.ID)
 		if err != nil {
 			logger.Warnf("[WebSearch] MCP call failed on account %s: %v", account.Email, err)
 			lastErr = err
@@ -547,7 +549,7 @@ func (h *Handler) handleWebSearchRequest(w http.ResponseWriter, req *ClaudeReque
 	accountID := ""
 	if account != nil {
 		accountID = account.ID
-		h.pool.UpdateStats(account.ID, inputTokens+outputTokens, 0)
+		h.pool.UpdateStats(account.ID, inputTokens, outputTokens, 0)
 	}
 	h.recordSuccessForApiKey(apiKeyID, inputTokens, outputTokens, 0)
 	h.recordSuccessLog("claude", req.Model, accountID, inputTokens+outputTokens, 0, time.Since(reqStart).Milliseconds())

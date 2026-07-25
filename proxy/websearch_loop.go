@@ -124,7 +124,7 @@ func (h *Handler) runWebSearchLoop(w http.ResponseWriter, req *ClaudeRequest, th
 
 		if lastAccountID != "" {
 			h.pool.RecordSuccess(lastAccountID)
-			h.pool.UpdateStats(lastAccountID, inputTokens+outputTokens, totalCredits)
+			h.pool.UpdateStats(lastAccountID, inputTokens, outputTokens, totalCredits)
 		}
 		h.recordSuccessForApiKey(apiKeyID, inputTokens, outputTokens, totalCredits)
 		h.recordSuccessLog("claude", req.Model, lastAccountID, inputTokens+outputTokens, totalCredits, time.Since(reqStart).Milliseconds())
@@ -195,7 +195,7 @@ func (h *Handler) callUpstreamForWebSearch(req *ClaudeRequest, thinking bool, es
 			},
 		}
 
-		err := CallKiroAPI(account, payload, callback)
+		err := h.callKiroAPI(account, payload, callback)
 		if err != nil {
 			lastErr = err
 			excluded[account.ID] = true

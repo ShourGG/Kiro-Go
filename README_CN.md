@@ -16,7 +16,7 @@
 - 多账号池轮询负载均衡
 - 自动 Token 刷新、SSE 流式输出、Web 管理面板
 - 多种认证方式：AWS Builder ID、IAM Identity Center (企业 SSO)、Microsoft 企业 SSO、SSO Token、本地缓存、凭证 JSON、Kiro API Key
-- 用量追踪、账号导入导出、中英双语
+- 单账号输入、输出、总 Token 用量追踪，当前并发显示，账号导入导出，中英双语
 - 支持设置出站代理（SOCKS5 / HTTP）
 
 ## 快速开始
@@ -24,28 +24,60 @@
 ### Docker Compose（推荐）
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/ziyue67/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
 ```
 
-### Docker 运行
+### 更新 Docker 部署
+
+`data` 挂载目录保存 `config.json` 和账号数据，更新时保留该目录或数据卷。
+
+从 [`ziyue67/Kiro-Go`](https://github.com/ziyue67/Kiro-Go) 克隆后使用 Docker Compose 构建部署时：
 
 ```bash
+cd Kiro-Go
+git pull
+docker compose up -d --build --force-recreate
+```
+
+从本仓库构建后使用 `docker run` 部署时：
+
+```bash
+cd Kiro-Go
+git pull origin main
+docker build -t ziyue67/kiro-go:latest .
+docker stop kiro-go
+docker rm kiro-go
 docker run -d \
   --name kiro-go \
   -p 8080:8080 \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ziyue67/kiro-go:latest
+```
+
+新容器复用同一个 `/app/data` 挂载，因此账号和设置会保留。可通过 `docker logs -f kiro-go` 查看启动日志。
+
+### Docker 运行
+
+```bash
+docker build -t ziyue67/kiro-go:latest .
+docker run -d \
+  --name kiro-go \
+  -p 8080:8080 \
+  -e ADMIN_PASSWORD=your_secure_password \
+  -v /path/to/data:/app/data \
+  --restart unless-stopped \
+  ziyue67/kiro-go:latest
 ```
 
 ### 源码编译
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/ziyue67/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go

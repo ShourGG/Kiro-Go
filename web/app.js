@@ -1004,6 +1004,7 @@
           '<div class="usage-text"><span>' + (a.trialUsageCurrent != null ? a.trialUsageCurrent.toFixed(1) : 0) + ' / ' + (a.trialUsageLimit != null ? a.trialUsageLimit.toFixed(0) : 0) + '</span><span>' + trialPct.toFixed(1) + '%</span></div>' +
           '</div>' : '') +
         '<div class="account-stats">' +
+        '<div class="account-stat"><div class="account-stat-value">' + (a.activeConcurrency || 0) + '</div><div class="account-stat-label">' + escapeHtml(t('accounts.concurrency')) + '</div></div>' +
         '<div class="account-stat"><div class="account-stat-value">' + (a.requestCount || 0) + '</div><div class="account-stat-label">' + escapeHtml(t('accounts.requests')) + '</div></div>' +
         '<div class="account-stat"><div class="account-stat-value">' + formatNum(a.totalTokens || 0) + '</div><div class="account-stat-label">' + escapeHtml(t('accounts.tokens')) + '</div></div>' +
         '<div class="account-stat"><div class="account-stat-value">' + (a.totalCredits || 0).toFixed(1) + '</div><div class="account-stat-label">' + escapeHtml(t('accounts.credits')) + '</div></div>' +
@@ -1274,8 +1275,11 @@
       '</div></div>' +
 
       '<div class="detail-section"><h4>' + escapeHtml(t('detail.statistics')) + '</h4><div class="detail-grid">' +
+      detailItem(t('detail.activeConcurrency'), a.activeConcurrency || 0) +
       detailItem(t('detail.requestCount'), a.requestCount || 0) +
       detailItem(t('detail.errorCount'), a.errorCount || 0) +
+      detailItem(t('detail.inputTokens'), formatNum(a.totalInputTokens || 0)) +
+      detailItem(t('detail.outputTokens'), formatNum(a.totalOutputTokens || 0)) +
       detailItem(t('detail.totalTokens'), formatNum(a.totalTokens || 0)) +
       detailItem(t('detail.totalCredits'), (a.totalCredits || 0).toFixed(2)) +
       '</div></div>' +
@@ -2059,20 +2063,25 @@
   }
 
   // Add-account modal templates
-  var METHOD_ICONS = {
-    builderid: 'fa-solid fa-id-card',
-    iam: 'fa-solid fa-key',
-    microsoft: 'fa-brands fa-microsoft',
-    sso: 'fa-solid fa-shield-halved',
-    local: 'fa-solid fa-folder-open',
-    credentials: 'fa-solid fa-code',
-    cookie: 'fa-solid fa-cookie-bite',
-    apikey: 'fa-solid fa-key'
+  var METHOD_META = {
+    builderid: { icons: ['fa-regular fa-id-card'], tone: 'blue' },
+    iam: { icons: ['fa-solid fa-shield-halved'], tone: 'orange' },
+    microsoft: { icons: ['fa-brands fa-microsoft'], tone: 'sky' },
+    sso: { icons: ['fa-solid fa-key'], tone: 'green' },
+    local: { icons: ['fa-regular fa-folder-open'], tone: 'violet' },
+    credentials: { icons: ['fa-regular fa-file-code'], tone: 'cyan' },
+    cookie: { icons: ['fa-solid fa-cookie-bite'], tone: 'pink' },
+    apikey: { icons: ['fa-solid fa-fingerprint'], tone: 'amber' }
   };
   function methodCard(type, title, desc) {
-    var icon = METHOD_ICONS[type] || 'fa-solid fa-circle-plus';
-    return '<button type="button" class="method-card" data-method="' + escapeAttr(type) + '">' +
-      '<span class="method-icon"><i class="' + icon + '" aria-hidden="true"></i></span>' +
+    var meta = METHOD_META[type] || { icons: ['fa-solid fa-circle-plus'], tone: 'blue' };
+    var iconList = meta.icons || ['fa-solid fa-circle-plus'];
+    var icons = iconList.map(function (icon) {
+      return '<i class="' + escapeAttr(icon) + '" aria-hidden="true"></i>';
+    }).join('');
+    var iconClass = 'method-icon' + (iconList.length > 1 ? ' method-icon-duo' : '');
+    return '<button type="button" class="method-card method-card--' + escapeAttr(meta.tone || 'blue') + '" data-method="' + escapeAttr(type) + '">' +
+      '<span class="' + iconClass + '">' + icons + '</span>' +
       '<span class="method-body">' +
       '<span class="method-title">' + escapeHtml(title) + '</span>' +
       '<span class="method-desc">' + escapeHtml(desc) + '</span>' +

@@ -129,11 +129,13 @@ type Account struct {
 	TrialExpiresAt    int64   `json:"trialExpiresAt,omitempty"`    // Trial expiration timestamp (Unix seconds)
 
 	// Runtime statistics (updated during operation)
-	RequestCount int     `json:"requestCount,omitempty"` // Total requests processed
-	ErrorCount   int     `json:"errorCount,omitempty"`   // Total errors encountered
-	LastUsed     int64   `json:"lastUsed,omitempty"`     // Last request timestamp
-	TotalTokens  int     `json:"totalTokens,omitempty"`  // Cumulative tokens processed
-	TotalCredits float64 `json:"totalCredits,omitempty"` // Cumulative credits consumed
+	RequestCount      int     `json:"requestCount,omitempty"`      // Total requests processed
+	ErrorCount        int     `json:"errorCount,omitempty"`        // Total errors encountered
+	LastUsed          int64   `json:"lastUsed,omitempty"`          // Last request timestamp
+	TotalInputTokens  int     `json:"totalInputTokens,omitempty"`  // Cumulative input tokens processed
+	TotalOutputTokens int     `json:"totalOutputTokens,omitempty"` // Cumulative output tokens processed
+	TotalTokens       int     `json:"totalTokens,omitempty"`       // Cumulative tokens processed
+	TotalCredits      float64 `json:"totalCredits,omitempty"`      // Cumulative credits consumed
 }
 
 // PromptFilterRule defines a single custom prompt sanitization rule.
@@ -935,13 +937,15 @@ func GetStats() (int, int, int, int, float64) {
 	return cfg.TotalRequests, cfg.SuccessRequests, cfg.FailedRequests, cfg.TotalTokens, cfg.TotalCredits
 }
 
-func UpdateAccountStats(id string, requestCount, errorCount, totalTokens int, totalCredits float64, lastUsed int64) error {
+func UpdateAccountStats(id string, requestCount, errorCount, totalInputTokens, totalOutputTokens, totalTokens int, totalCredits float64, lastUsed int64) error {
 	cfgLock.Lock()
 	defer cfgLock.Unlock()
 	for i, a := range cfg.Accounts {
 		if a.ID == id {
 			cfg.Accounts[i].RequestCount = requestCount
 			cfg.Accounts[i].ErrorCount = errorCount
+			cfg.Accounts[i].TotalInputTokens = totalInputTokens
+			cfg.Accounts[i].TotalOutputTokens = totalOutputTokens
 			cfg.Accounts[i].TotalTokens = totalTokens
 			cfg.Accounts[i].TotalCredits = totalCredits
 			cfg.Accounts[i].LastUsed = lastUsed

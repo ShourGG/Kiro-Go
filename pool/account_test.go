@@ -81,6 +81,56 @@ func TestGetNextKeepsFiveMinuteTokenAvailable(t *testing.T) {
 	}
 }
 
+func TestActiveConcurrencyTracksRequestsWithoutLimitingSelection(t *testing.T) {
+	p := newTestPool(config.Account{ID: "acct-1"})
+
+	p.BeginRequest("acct-1")
+	p.BeginRequest("acct-1")
+	if got := p.ActiveConcurrency("acct-1"); got != 2 {
+		t.Fatalf("active concurrency = %d, want 2", got)
+	}
+
+	if account := p.GetNext(); account == nil || account.ID != "acct-1" {
+		t.Fatalf("active requests must not affect routing, got %#v", account)
+	}
+
+	p.EndRequest("acct-1")
+	p.EndRequest("acct-1")
+	p.EndRequest("acct-1")
+	if got := p.ActiveConcurrency("acct-1"); got != 0 {
+		t.Fatalf("active concurrency after release = %d, want 0", got)
+	}
+}
+
+func TestUpdateStatsSeparatesInputAndOutputTokens(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "config.json")
+	if err := config.Init(cfgFile); err != nil {
+		t.Fatalf("config.Init: %v", err)
+	}
+	account := config.Account{ID: "acct-stats", Enabled: true}
+	if err := config.AddAccount(account); err != nil {
+		t.Fatalf("config.AddAccount: %v", err)
+	}
+
+	p := newTestPool(account)
+	p.UpdateStats(account.ID, 12, 5, 1.25)
+	p.UpdateStats(account.ID, 8, 7, 0.75)
+
+	stats := p.GetAllAccounts()
+	if len(stats) != 1 {
+		t.Fatalf("accounts = %d, want 1", len(stats))
+	}
+	got := stats[0]
+	if got.RequestCount != 2 || got.TotalInputTokens != 20 || got.TotalOutputTokens != 12 || got.TotalTokens != 32 {
+		t.Fatalf("unexpected in-memory stats: %+v", got)
+	}
+
+	persisted := config.GetAccounts()[0]
+	if persisted.TotalInputTokens != 20 || persisted.TotalOutputTokens != 12 || persisted.TotalTokens != 32 {
+		t.Fatalf("stats were not persisted: %+v", persisted)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // IsAuthFailure
 // ---------------------------------------------------------------------------
