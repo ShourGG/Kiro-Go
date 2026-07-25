@@ -22,6 +22,15 @@ func TestAllocateHighCacheClaudeUsageTargetsReadRate(t *testing.T) {
 	}
 }
 
+func TestAllocateHighCacheClaudeUsageAcrossFullRange(t *testing.T) {
+	for input := 64; input <= 200_000; input++ {
+		usage, ok := allocateHighCacheClaudeUsage(input, 0)
+		if !ok || !validHighCacheClaudeUsage(input, usage) {
+			t.Fatalf("input=%d: invalid high-cache allocation: ok=%v usage=%#v", input, ok, usage)
+		}
+	}
+}
+
 func TestHighCacheClaudeUsageFallsBackForTinyInput(t *testing.T) {
 	usage := highCacheClaudeUsage(1, 7)
 	if usage.InputTokens != 1 || usage.OutputTokens != 7 || usage.CacheReadInputTokens != 0 || usage.CacheCreationInputTokens != 0 {
