@@ -90,7 +90,7 @@ func TestParseEventStreamFinishesPendingToolUseOnEOF(t *testing.T) {
 		OnToolUse: func(toolUse KiroToolUse) {
 			toolUses = append(toolUses, toolUse)
 		},
-		OnComplete: func(_, _ int) {
+		OnComplete: func(KiroUsage) {
 			completed = true
 		},
 	})
@@ -136,6 +136,58 @@ func TestParseEventStreamNilCallbackFieldsAreNoOp(t *testing.T) {
 
 	if err := parseEventStream(stream, &KiroStreamCallback{}); err != nil {
 		t.Fatalf("expected empty callback to be a no-op, got %v", err)
+	}
+}
+
+func TestParseEventStreamUsageIsPreferredOverContextOccupancy(t *testing.T) {
+	stream := bytes.NewReader(bytes.Join([][]byte{
+		awsEventStreamFrame(t, "assistantResponseEvent", map[string]interface{}{
+			"usage": map[string]interface{}{
+				"inputTokens":  1234,
+				"outputTokens": 56,
+			},
+		}),
+		awsEventStreamFrame(t, "contextUsageEvent", map[string]interface{}{
+			"contextUsagePercentage": 82.5,
+		}),
+	}, nil))
+
+	var got KiroUsage
+	if err := parseEventStream(stream, &KiroStreamCallback{
+		OnComplete: func(usage KiroUsage) { got = usage },
+	}); err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+
+	if !got.InputKnown || !got.OutputKnown {
+		t.Fatalf("expected upstream usage markers, got %#v", got)
+	}
+	if got.InputTokens != 1234 || got.OutputTokens != 56 {
+		t.Fatalf("unexpected upstream usage: %#v", got)
+	}
+	if resolved := resolveInputTokenCount(got, 165000, 99); resolved != 1234 {
+		t.Fatalf("real upstream input usage was overwritten: got %d, want 1234", resolved)
+	}
+}
+
+func TestResolveInputTokenCountFallbackOrder(t *testing.T) {
+	tests := []struct {
+		name     string
+		usage    KiroUsage
+		context  int
+		estimate int
+		want     int
+	}{
+		{"upstream zero is authoritative", KiroUsage{InputKnown: true}, 40000, 25, 0},
+		{"context when upstream omitted", KiroUsage{}, 40000, 25, 40000},
+		{"estimate when neither exists", KiroUsage{}, 0, 25, 25},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveInputTokenCount(tt.usage, tt.context, tt.estimate); got != tt.want {
+				t.Fatalf("got %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
 

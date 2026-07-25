@@ -968,7 +968,9 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 
 		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 		var toolUses []KiroToolUse
 		var nextContentIndex int
 		var rawContentBuilder strings.Builder
@@ -1269,15 +1271,17 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 					"index": idx,
 				})
 			},
-			OnComplete: func(inTok, outTok int) {
-				inputTokens = inTok
-				outputTokens = outTok
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
 			},
 			OnCredits: func(c float64) {
 				credits = c
 			},
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -1303,9 +1307,9 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 		}
 		closeActiveBlock()
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
 		outputContent, extractedReasoning := extractThinkingFromContent(rawContentBuilder.String())
@@ -1316,7 +1320,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 		if !thinking {
 			thinkingOutput = ""
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateClaudeOutputTokens(outputContent, thinkingOutput, toolUses)
 		}
 
@@ -1532,7 +1536,9 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 		var toolUses []KiroToolUse
 		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 
 		callback := &KiroStreamCallback{
 			OnText: func(text string, isThinking bool) {
@@ -1545,15 +1551,17 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 			OnToolUse: func(tu KiroToolUse) {
 				toolUses = append(toolUses, tu)
 			},
-			OnComplete: func(inTok, outTok int) {
-				inputTokens = inTok
-				outputTokens = outTok
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
 			},
 			OnCredits: func(c float64) {
 				credits = c
 			},
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -1575,12 +1583,12 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 			rawThinkingContent = ""
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateClaudeOutputTokens(finalContent, rawThinkingContent, toolUses)
 		}
 
@@ -1719,7 +1727,9 @@ func (h *Handler) handleOpenAIStream(w http.ResponseWriter, payload *KiroPayload
 		var toolCallIndex int
 		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 		var rawContentBuilder strings.Builder
 		var rawReasoningBuilder strings.Builder
 		var textBuffer string
@@ -1984,15 +1994,17 @@ func (h *Handler) handleOpenAIStream(w http.ResponseWriter, payload *KiroPayload
 				flusher.Flush()
 				responseStarted = true
 			},
-			OnComplete: func(inTok, outTok int) {
-				inputTokens = inTok
-				outputTokens = outTok
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
 			},
 			OnCredits: func(c float64) {
 				credits = c
 			},
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -2013,9 +2025,9 @@ func (h *Handler) handleOpenAIStream(w http.ResponseWriter, payload *KiroPayload
 			sendChunk("", 3)
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
 		outputContent, extractedReasoning := extractThinkingFromContent(rawContentBuilder.String())
@@ -2026,7 +2038,7 @@ func (h *Handler) handleOpenAIStream(w http.ResponseWriter, payload *KiroPayload
 		if !thinking {
 			reasoningOutput = ""
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateApproxTokens(outputContent) + estimateApproxTokens(reasoningOutput)
 			for _, tc := range toolCalls {
 				outputTokens += estimateApproxTokens(tc.Function.Name)
@@ -2099,7 +2111,9 @@ func (h *Handler) handleOpenAINonStream(w http.ResponseWriter, payload *KiroPayl
 		var toolUses []KiroToolUse
 		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 
 		callback := &KiroStreamCallback{
 			OnText: func(text string, isThinking bool) {
@@ -2109,11 +2123,16 @@ func (h *Handler) handleOpenAINonStream(w http.ResponseWriter, payload *KiroPayl
 					content += text
 				}
 			},
-			OnToolUse:  func(tu KiroToolUse) { toolUses = append(toolUses, tu) },
-			OnComplete: func(inTok, outTok int) { inputTokens = inTok; outputTokens = outTok },
-			OnCredits:  func(c float64) { credits = c },
+			OnToolUse: func(tu KiroToolUse) { toolUses = append(toolUses, tu) },
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
+			},
+			OnCredits: func(c float64) { credits = c },
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -2132,12 +2151,12 @@ func (h *Handler) handleOpenAINonStream(w http.ResponseWriter, payload *KiroPayl
 			reasoningContent = ""
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateOpenAIOutputTokens(finalContent, reasoningContent, toolUses)
 		}
 
@@ -4058,7 +4077,7 @@ func (h *Handler) apiTestAccount(w http.ResponseWriter, r *http.Request, id stri
 	callback := &KiroStreamCallback{
 		OnText:         func(text string, isThinking bool) { content += text },
 		OnToolUse:      func(tu KiroToolUse) {},
-		OnComplete:     func(inTok, outTok int) {},
+		OnComplete:     func(usage KiroUsage) {},
 		OnError:        func(err error) {},
 		OnCredits:      func(c float64) {},
 		OnContextUsage: func(pct float64) {},

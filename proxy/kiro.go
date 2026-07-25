@@ -244,10 +244,21 @@ type InferenceConfig struct {
 type KiroStreamCallback struct {
 	OnText         func(text string, isThinking bool)
 	OnToolUse      func(toolUse KiroToolUse)
-	OnComplete     func(inputTokens, outputTokens int)
+	OnComplete     func(usage KiroUsage)
 	OnError        func(err error)
 	OnCredits      func(credits float64)
 	OnContextUsage func(percentage float64)
+}
+
+// KiroUsage contains token counts emitted by the upstream stream. The Known
+// flags distinguish an actual zero from a value that the upstream omitted.
+// Context occupancy is deliberately not represented here: it is a fallback
+// signal, not billable request usage.
+type KiroUsage struct {
+	InputTokens  int
+	OutputTokens int
+	InputKnown   bool
+	OutputKnown  bool
 }
 
 // ==================== API Call ====================
@@ -472,7 +483,7 @@ func parseEventStream(body io.Reader, callback *KiroStreamCallback) error {
 	}
 
 	// Read directly without bufio to avoid buffering latency in streaming responses.
-	var inputTokens, outputTokens int
+	var usage KiroUsage
 	var totalCredits float64
 	var currentToolUse *toolUseState
 
@@ -517,7 +528,7 @@ func parseEventStream(body io.Reader, callback *KiroStreamCallback) error {
 			continue
 		}
 
-		inputTokens, outputTokens = updateTokensFromEvent(event, inputTokens, outputTokens)
+		usage = updateTokensFromEvent(event, usage)
 
 		// Dispatch by event type.
 		switch eventType {
@@ -571,62 +582,75 @@ func parseEventStream(body io.Reader, callback *KiroStreamCallback) error {
 	}
 
 	if callback.OnComplete != nil {
-		callback.OnComplete(inputTokens, outputTokens)
+		callback.OnComplete(usage)
 	}
 	return nil
 }
 
-func updateTokensFromEvent(event map[string]interface{}, currentInputTokens, currentOutputTokens int) (int, int) {
+func updateTokensFromEvent(event map[string]interface{}, usage KiroUsage) KiroUsage {
 	candidates := []map[string]interface{}{event}
 	collectUsageMaps(event, &candidates)
 
-	inputTokens := currentInputTokens
-	outputTokens := currentOutputTokens
-
-	for _, usage := range candidates {
-		if usage == nil {
+	for _, candidate := range candidates {
+		if candidate == nil {
 			continue
 		}
-
-		if v, ok := readTokenNumber(usage,
+		if v, ok := readTokenNumber(candidate,
 			"outputTokens", "completionTokens", "totalOutputTokens",
 			"output_tokens", "completion_tokens", "total_output_tokens",
 		); ok {
-			outputTokens = v
+			usage.OutputTokens = v
+			usage.OutputKnown = true
 		}
 
-		if v, ok := readTokenNumber(usage,
+		if v, ok := readTokenNumber(candidate,
 			"inputTokens", "promptTokens", "totalInputTokens",
 			"input_tokens", "prompt_tokens", "total_input_tokens",
 		); ok {
-			inputTokens = v
+			usage.InputTokens = v
+			usage.InputKnown = true
 			continue
 		}
 
-		uncached, _ := readTokenNumber(usage, "uncachedInputTokens", "uncached_input_tokens")
-		cacheRead, _ := readTokenNumber(usage, "cacheReadInputTokens", "cache_read_input_tokens")
-		cacheWrite, _ := readTokenNumber(usage, "cacheWriteInputTokens", "cache_write_input_tokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
-		if uncached+cacheRead+cacheWrite > 0 {
-			inputTokens = uncached + cacheRead + cacheWrite
+		uncached, hasUncached := readTokenNumber(candidate, "uncachedInputTokens", "uncached_input_tokens")
+		cacheRead, hasCacheRead := readTokenNumber(candidate, "cacheReadInputTokens", "cache_read_input_tokens")
+		cacheWrite, hasCacheWrite := readTokenNumber(candidate, "cacheWriteInputTokens", "cache_write_input_tokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
+		if hasUncached || hasCacheRead || hasCacheWrite {
+			usage.InputTokens = uncached + cacheRead + cacheWrite
+			usage.InputKnown = true
 			continue
 		}
 
-		total, ok := readTokenNumber(usage, "totalTokens", "total_tokens")
+		total, ok := readTokenNumber(candidate, "totalTokens", "total_tokens")
 		if ok && total > 0 {
-			candidateOutput := outputTokens
-			if v, vok := readTokenNumber(usage,
+			candidateOutput := usage.OutputTokens
+			if v, vok := readTokenNumber(candidate,
 				"outputTokens", "completionTokens", "totalOutputTokens",
 				"output_tokens", "completion_tokens", "total_output_tokens",
 			); vok {
 				candidateOutput = v
 			}
-			if total-candidateOutput > 0 {
-				inputTokens = total - candidateOutput
+			if usage.OutputKnown && total >= candidateOutput {
+				usage.InputTokens = total - candidateOutput
+				usage.InputKnown = true
 			}
 		}
 	}
 
-	return inputTokens, outputTokens
+	return usage
+}
+
+// resolveInputTokenCount applies the request-accounting precedence consistently
+// across all API adapters. Context occupancy describes the loaded conversation,
+// so it is used only when the upstream did not send an input usage value.
+func resolveInputTokenCount(usage KiroUsage, contextInputTokens, estimatedInputTokens int) int {
+	if usage.InputKnown {
+		return usage.InputTokens
+	}
+	if contextInputTokens > 0 {
+		return contextInputTokens
+	}
+	return estimatedInputTokens
 }
 
 // getContextWindowSize returns the context window size (in tokens) for a model.
@@ -700,7 +724,6 @@ func collectUsageMaps(v interface{}, out *[]map[string]interface{}) {
 		}
 	}
 }
-
 
 func readTokenNumber(m map[string]interface{}, keys ...string) (int, bool) {
 	for _, k := range keys {

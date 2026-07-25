@@ -28,6 +28,8 @@ type webSearchRoundOutcome struct {
 	text               string
 	toolUses           []KiroToolUse
 	inputTokens        int
+	outputTokens       int
+	outputUsageKnown   bool
 	credits            float64
 	stopReasonOverride string
 }
@@ -116,7 +118,10 @@ func (h *Handler) runWebSearchLoop(w http.ResponseWriter, req *ClaudeRequest, th
 
 		content := buildFlushContent(presentation, round.text, round.toolUses, searched)
 		stopReason := resolveFlushStopReason(round.stopReasonOverride, round.toolUses, content)
-		outputTokens := estimateContentBlocksTokens(content)
+		outputTokens := round.outputTokens
+		if !round.outputUsageKnown {
+			outputTokens = estimateContentBlocksTokens(content)
+		}
 		inputTokens := round.inputTokens
 		if inputTokens <= 0 {
 			inputTokens = fallbackInput
@@ -160,9 +165,11 @@ func (h *Handler) callUpstreamForWebSearch(req *ClaudeRequest, thinking bool, es
 
 		var text string
 		var toolUses []KiroToolUse
-		var inputTokens int
+		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 		var stopOverride string
 
 		callback := &KiroStreamCallback{
@@ -175,15 +182,17 @@ func (h *Handler) callUpstreamForWebSearch(req *ClaudeRequest, thinking bool, es
 			OnToolUse: func(tu KiroToolUse) {
 				toolUses = append(toolUses, tu)
 			},
-			OnComplete: func(inTok, outTok int) {
-				inputTokens = inTok
-				_ = outTok
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
 			},
 			OnCredits: func(c float64) {
 				credits = c
 			},
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(req.Model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(req.Model)) / 100.0)
 				if pct >= 100.0 {
 					stopOverride = "model_context_window_exceeded"
 				}
@@ -203,9 +212,9 @@ func (h *Handler) callUpstreamForWebSearch(req *ClaudeRequest, thinking bool, es
 			continue
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
 
@@ -213,6 +222,8 @@ func (h *Handler) callUpstreamForWebSearch(req *ClaudeRequest, thinking bool, es
 			text:               text,
 			toolUses:           toolUses,
 			inputTokens:        inputTokens,
+			outputTokens:       outputTokens,
+			outputUsageKnown:   outputUsageKnown,
 			credits:            credits,
 			stopReasonOverride: stopOverride,
 		}, account, nil

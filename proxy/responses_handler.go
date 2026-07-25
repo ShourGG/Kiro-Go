@@ -148,7 +148,9 @@ func (h *Handler) handleResponsesNonStream(
 		var toolUses []KiroToolUse
 		var inputTokens, outputTokens int
 		var credits float64
-		var realInputTokens int
+		var contextInputTokens int
+		var inputUsageKnown bool
+		var outputUsageKnown bool
 
 		callback := &KiroStreamCallback{
 			OnText: func(text string, isThinking bool) {
@@ -158,11 +160,16 @@ func (h *Handler) handleResponsesNonStream(
 					content += text
 				}
 			},
-			OnToolUse:  func(tu KiroToolUse) { toolUses = append(toolUses, tu) },
-			OnComplete: func(inTok, outTok int) { inputTokens = inTok; outputTokens = outTok },
-			OnCredits:  func(c float64) { credits = c },
+			OnToolUse: func(tu KiroToolUse) { toolUses = append(toolUses, tu) },
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
+			},
+			OnCredits: func(c float64) { credits = c },
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -179,12 +186,12 @@ func (h *Handler) handleResponsesNonStream(
 			reasoningContent = ""
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateOpenAIOutputTokens(finalContent, reasoningContent, toolUses)
 		}
 
@@ -337,13 +344,15 @@ func (h *Handler) handleResponsesStream(
 		})
 
 		var (
-			fullText        strings.Builder
-			reasoningText   strings.Builder
-			toolUses        []KiroToolUse
-			inputTokens     int
-			outputTokens    int
-			credits         float64
-			realInputTokens int
+			fullText           strings.Builder
+			reasoningText      strings.Builder
+			toolUses           []KiroToolUse
+			inputTokens        int
+			outputTokens       int
+			credits            float64
+			contextInputTokens int
+			inputUsageKnown    bool
+			outputUsageKnown   bool
 		)
 
 		messageItemID := generateOutputItemID("msg")
@@ -465,10 +474,15 @@ func (h *Handler) handleResponsesStream(
 				outputIndex++
 				responseStarted = true
 			},
-			OnComplete: func(inTok, outTok int) { inputTokens = inTok; outputTokens = outTok },
-			OnCredits:  func(c float64) { credits = c },
+			OnComplete: func(usage KiroUsage) {
+				inputTokens = usage.InputTokens
+				outputTokens = usage.OutputTokens
+				inputUsageKnown = usage.InputKnown
+				outputUsageKnown = usage.OutputKnown
+			},
+			OnCredits: func(c float64) { credits = c },
 			OnContextUsage: func(pct float64) {
-				realInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
+				contextInputTokens = int(pct * float64(getContextWindowSize(model)) / 100.0)
 			},
 		}
 
@@ -528,12 +542,12 @@ func (h *Handler) handleResponsesStream(
 			})
 		}
 
-		if realInputTokens > 0 {
-			inputTokens = realInputTokens
-		} else if inputTokens <= 0 {
+		if !inputUsageKnown && contextInputTokens > 0 {
+			inputTokens = contextInputTokens
+		} else if !inputUsageKnown && inputTokens <= 0 {
 			inputTokens = estimatedInputTokens
 		}
-		if outputTokens <= 0 {
+		if !outputUsageKnown {
 			outputTokens = estimateOpenAIOutputTokens(finalContent, reasoning, toolUses)
 		}
 
