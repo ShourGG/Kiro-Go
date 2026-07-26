@@ -499,7 +499,7 @@ func TestParseEventStreamTrackedRejectsIncompleteToolOnCleanEOF(t *testing.T) {
 	var toolUses, completed int
 	emitted, err := parseEventStreamTracked(bytes.NewReader(frame), &KiroStreamCallback{
 		OnToolUse:  func(KiroToolUse) { toolUses++ },
-		OnComplete: func(int, int) { completed++ },
+		OnComplete: func(KiroUsage) { completed++ },
 	})
 	if !errors.Is(err, errIncompleteKiroToolInput) {
 		t.Fatalf("expected incomplete tool error, got %v", err)
@@ -541,7 +541,7 @@ func TestCallKiroAPIRetriesAPIKeyEndpointAfterEmptyStream(t *testing.T) {
 		newKiroRetryTestPayload(),
 		&KiroStreamCallback{
 			OnText:     func(chunk string, _ bool) { text += chunk },
-			OnComplete: func(int, int) { completed++ },
+			OnComplete: func(KiroUsage) { completed++ },
 		},
 	)
 	if err != nil {
@@ -595,7 +595,7 @@ func TestCallKiroAPIRetriesCurrentEndpointBeforeFallback(t *testing.T) {
 		newKiroRetryTestPayload(),
 		&KiroStreamCallback{
 			OnText:     func(chunk string, _ bool) { text += chunk },
-			OnComplete: func(int, int) { completed++ },
+			OnComplete: func(KiroUsage) { completed++ },
 		},
 	)
 	if err != nil {
@@ -636,7 +636,7 @@ func TestCallKiroAPISingleEndpointStopsAfterFinalAttempt(t *testing.T) {
 	err := CallKiroAPI(
 		newKiroRetryTestAPIKeyAccount(""),
 		newKiroRetryTestPayload(),
-		&KiroStreamCallback{OnComplete: func(int, int) { completed++ }},
+		&KiroStreamCallback{OnComplete: func(KiroUsage) { completed++ }},
 	)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("expected final truncation error, got %v", err)
@@ -683,7 +683,7 @@ func TestCallKiroAPIRetriesIncompleteToolUse(t *testing.T) {
 		newKiroRetryTestPayload(),
 		&KiroStreamCallback{
 			OnToolUse:  func(toolUse KiroToolUse) { toolUses = append(toolUses, toolUse) },
-			OnComplete: func(int, int) { completed++ },
+			OnComplete: func(KiroUsage) { completed++ },
 		},
 	)
 	if err != nil {
@@ -726,7 +726,7 @@ func TestCallKiroAPIDoesNotRetryAfterCompletedToolCallback(t *testing.T) {
 		newKiroRetryTestPayload(),
 		&KiroStreamCallback{
 			OnToolUse:  func(toolUse KiroToolUse) { toolUses = append(toolUses, toolUse) },
-			OnComplete: func(int, int) { completed++ },
+			OnComplete: func(KiroUsage) { completed++ },
 		},
 	)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
