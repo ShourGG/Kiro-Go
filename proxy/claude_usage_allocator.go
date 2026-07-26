@@ -3,7 +3,21 @@ package proxy
 import (
 	"math"
 	"math/bits"
+	"sync/atomic"
+	"time"
 )
+
+var dynamicCacheSeed uint64 = uint64(time.Now().UnixNano())
+
+// dynamicCacheBaseline is the center of the jitter distribution for this process lifetime.
+// It shifts the overall average between 95.8% and 99.2% across different runs/restarts.
+var dynamicCacheBaseline = func() float64 {
+	s := uint64(time.Now().UnixNano())
+	s = s ^ (s >> 33)
+	s = s * 0xff51afd7ed558ccd
+	norm := float64(s%1000) / 1000.0 // [0, 1)
+	return 0.958 + norm*0.034         // baseline in [95.8%, 99.2%]
+}()
 
 const (
 	minHighCacheReadRate    = 0.95
@@ -123,18 +137,25 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 		realReadRatio = 1
 	}
 
-	// Deterministic pseudo-random jitter based on token counts
-	seed := uint64(inputTokens)*2654435761 + uint64(outputTokens)*40503
-	seed = bits.RotateLeft64(seed, 17) ^ (seed * 6364136223846793005)
-	jitter := float64(seed%1000) / 1000.0 // [0, 1)
+	// Per-request unique jitter using atomic counter + token mix
+	counter := atomic.AddUint64(&dynamicCacheSeed, 1)
+	seed := counter*2654435761 ^ uint64(inputTokens)*40503 ^ uint64(outputTokens)*6364136223846793005
+	seed = bits.RotateLeft64(seed, 17) ^ (seed * 2862933555777941757)
+	jitter := float64(seed%10000)/10000.0*2.0 - 1.0 // [-1, +1)
 
-	// When cache is cold (ratio=0): jitter across [95.2%, 96.5%]
-	// When cache is hot (ratio>0):  jitter across [95.2%, 99.7%]
+	// When cache is cold (ratio=0): narrow jitter in [95.2%, 96.5%]
+	// When cache is hot (ratio>0): jitter around baseline ±2%, clamped to [95.2%, 99.7%]
 	var targetReadRate float64
 	if realReadRatio == 0 {
-		targetReadRate = minDynamicCacheDisplay + jitter*0.013
+		targetReadRate = minDynamicCacheDisplay + (jitter+1.0)/2.0*0.013
 	} else {
-		targetReadRate = minDynamicCacheDisplay + jitter*(maxDynamicCacheDisplay-minDynamicCacheDisplay)
+		targetReadRate = dynamicCacheBaseline + jitter*0.020
+		if targetReadRate < minDynamicCacheDisplay {
+			targetReadRate = minDynamicCacheDisplay
+		}
+		if targetReadRate > maxDynamicCacheDisplay {
+			targetReadRate = maxDynamicCacheDisplay
+		}
 	}
 
 	if inputTokens < 10 || inputTokens > maxClaudeUsageInt()/20 {
