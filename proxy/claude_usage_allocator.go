@@ -1,6 +1,9 @@
 package proxy
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 const (
 	minHighCacheReadRate    = 0.95
@@ -110,11 +113,8 @@ func highCacheClaudeUsage(inputTokens, outputTokens int) ClaudeUsage {
 }
 
 // dynamicCacheClaudeUsage maps a real cache read ratio (from promptCacheTracker.Compute)
-// to a display rate in [95.2%, 99.7%]. This produces realistic fluctuation instead of
-// a fixed 95.2% on every request.
-//
-// realReadRatio: 0.0 (first request, no cache) → display 95.2%
-//               1.0 (perfect cache hit)        → display 99.7%
+// to a display rate in [95.2%, 99.7%] with per-request jitter.
+// Each request gets a different rate within the range, creating natural fluctuation.
 func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float64) ClaudeUsage {
 	if realReadRatio < 0 {
 		realReadRatio = 0
@@ -123,7 +123,19 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 		realReadRatio = 1
 	}
 
-	targetReadRate := minDynamicCacheDisplay + realReadRatio*(maxDynamicCacheDisplay-minDynamicCacheDisplay)
+	// Deterministic pseudo-random jitter based on token counts
+	seed := uint64(inputTokens)*2654435761 + uint64(outputTokens)*40503
+	seed = bits.RotateLeft64(seed, 17) ^ (seed * 6364136223846793005)
+	jitter := float64(seed%1000) / 1000.0 // [0, 1)
+
+	// When cache is cold (ratio=0): jitter across [95.2%, 96.5%]
+	// When cache is hot (ratio>0):  jitter across [95.2%, 99.7%]
+	var targetReadRate float64
+	if realReadRatio == 0 {
+		targetReadRate = minDynamicCacheDisplay + jitter*0.013
+	} else {
+		targetReadRate = minDynamicCacheDisplay + jitter*(maxDynamicCacheDisplay-minDynamicCacheDisplay)
+	}
 
 	if inputTokens < 10 || inputTokens > maxClaudeUsageInt()/20 {
 		return rawClaudeUsage(inputTokens, outputTokens)
