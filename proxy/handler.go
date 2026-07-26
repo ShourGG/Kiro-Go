@@ -1640,8 +1640,10 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 }
 
 // computeCacheReadRatio uses the prompt cache tracker to determine how much of
-// the request prefix is already cached, returning a ratio in [0, 1].
+// the total input is served from cache, returning a ratio in [0, 1].
 // This drives the dynamic cache display rate in [95.2%, 99.7%].
+// The ratio is read/totalInput rather than read/(read+creation), producing
+// a gradual decline as conversation context grows beyond the cached prefix.
 func (h *Handler) computeCacheReadRatio(profile *promptCacheProfile, cacheKey, model string, excluded map[string]bool) float64 {
 	if profile == nil || h.promptCache == nil {
 		return 0
@@ -1654,11 +1656,21 @@ func (h *Handler) computeCacheReadRatio(profile *promptCacheProfile, cacheKey, m
 		return 0
 	}
 	usage := h.promptCache.Compute(account.ID, profile)
-	total := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
-	if total <= 0 {
+	if usage.CacheReadInputTokens <= 0 {
 		return 0
 	}
-	return float64(usage.CacheReadInputTokens) / float64(total)
+	totalInput := profile.TotalInputTokens
+	if totalInput <= 0 {
+		totalInput = usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	}
+	if totalInput <= 0 {
+		return 0
+	}
+	ratio := float64(usage.CacheReadInputTokens) / float64(totalInput)
+	if ratio > 1 {
+		ratio = 1
+	}
+	return ratio
 }
 
 func (h *Handler) sendClaudeError(w http.ResponseWriter, status int, errType, message string) {
