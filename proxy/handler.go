@@ -932,6 +932,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 	excluded := make(map[string]bool)
 	var lastErr error
 	messageStarted := false
+	cacheReadRatio := h.computeCacheReadRatio(cacheProfile, cacheKey, model, nil)
 
 	ensureMessageStart := func() {
 		if messageStarted {
@@ -947,7 +948,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 				"model":         model,
 				"stop_reason":   nil,
 				"stop_sequence": nil,
-				"usage":         claudeUsageMap(highCacheClaudeUsage(startInputTokens, 0)),
+				"usage":         claudeUsageMap(dynamicCacheClaudeUsage(startInputTokens, 0, cacheReadRatio)),
 			},
 		})
 		messageStarted = true
@@ -1338,7 +1339,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 		}
 
 		ensureMessageStart()
-		finalClaudeUsage := highCacheClaudeUsage(inputTokens, outputTokens)
+		finalClaudeUsage := dynamicCacheClaudeUsage(inputTokens, outputTokens, cacheReadRatio)
 		h.sendSSE(w, flusher, "message_delta", map[string]interface{}{
 			"type": "message_delta",
 			"delta": map[string]interface{}{
@@ -1520,6 +1521,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 	excluded := make(map[string]bool)
 	var lastErr error
 	reqStart := time.Now()
+	cacheReadRatio := h.computeCacheReadRatio(cacheProfile, cacheKey, model, nil)
 
 	for attempt := 0; attempt < maxAccountRetryAttempts; attempt++ {
 		account := h.pool.SelectForCache(cacheKey, model, excluded)
@@ -1622,7 +1624,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 		}
 
 		resp := KiroToClaudeResponse(finalContent, responseThinkingContent, includeEmptyThinkingBlock, toolUses, inputTokens, outputTokens, model)
-		resp.Usage = highCacheClaudeUsage(inputTokens, outputTokens)
+		resp.Usage = dynamicCacheClaudeUsage(inputTokens, outputTokens, cacheReadRatio)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		json.NewEncoder(w).Encode(resp)
 		return
@@ -1635,6 +1637,28 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 
 	h.recordFailureWithDetails("claude", model, "", lastErr)
 	h.sendClaudeError(w, 500, "api_error", lastErr.Error())
+}
+
+// computeCacheReadRatio uses the prompt cache tracker to determine how much of
+// the request prefix is already cached, returning a ratio in [0, 1].
+// This drives the dynamic cache display rate in [95.2%, 99.7%].
+func (h *Handler) computeCacheReadRatio(profile *promptCacheProfile, cacheKey, model string, excluded map[string]bool) float64 {
+	if profile == nil || h.promptCache == nil {
+		return 0
+	}
+	account := h.pool.SelectForCache(cacheKey, model, excluded)
+	if account == nil {
+		account = h.pool.GetNextForModelExcluding(model, excluded)
+	}
+	if account == nil {
+		return 0
+	}
+	usage := h.promptCache.Compute(account.ID, profile)
+	total := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	if total <= 0 {
+		return 0
+	}
+	return float64(usage.CacheReadInputTokens) / float64(total)
 }
 
 func (h *Handler) sendClaudeError(w http.ResponseWriter, status int, errType, message string) {

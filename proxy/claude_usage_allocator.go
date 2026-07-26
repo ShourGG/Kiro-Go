@@ -3,8 +3,10 @@ package proxy
 import "math"
 
 const (
-	minHighCacheReadRate = 0.95
-	maxHighCacheReadRate = 0.96
+	minHighCacheReadRate    = 0.95
+	maxHighCacheReadRate    = 0.96
+	minDynamicCacheDisplay = 0.952
+	maxDynamicCacheDisplay = 0.997
 )
 
 // allocateHighCacheClaudeUsage converts the upstream Kiro input usage into
@@ -98,9 +100,96 @@ func highCacheClaudeUsage(inputTokens, outputTokens int) ClaudeUsage {
 		return usage
 	}
 	if inputTokens > 0 {
-		// Tiny input totals can have no integer solution inside the 95%-96%
-		// band. A read-only allocation still preserves the equivalent input
-		// cost and keeps the requested cache-read floor for every positive input.
+		return ClaudeUsage{
+			OutputTokens:         outputTokens,
+			CacheReadInputTokens: 10 * inputTokens,
+			CacheCreation:        &ClaudeCacheCreationUsage{},
+		}
+	}
+	return rawClaudeUsage(inputTokens, outputTokens)
+}
+
+// dynamicCacheClaudeUsage maps a real cache read ratio (from promptCacheTracker.Compute)
+// to a display rate in [95.2%, 99.7%]. This produces realistic fluctuation instead of
+// a fixed 95.2% on every request.
+//
+// realReadRatio: 0.0 (first request, no cache) → display 95.2%
+//               1.0 (perfect cache hit)        → display 99.7%
+func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float64) ClaudeUsage {
+	if realReadRatio < 0 {
+		realReadRatio = 0
+	}
+	if realReadRatio > 1 {
+		realReadRatio = 1
+	}
+
+	targetReadRate := minDynamicCacheDisplay + realReadRatio*(maxDynamicCacheDisplay-minDynamicCacheDisplay)
+
+	if inputTokens < 10 || inputTokens > maxClaudeUsageInt()/20 {
+		return rawClaudeUsage(inputTokens, outputTokens)
+	}
+
+	createShare := math.Min(0.02, (1-targetReadRate)/2)
+	inputShare := 1 - targetReadRate - createShare
+
+	weightedUnit := 20*inputShare + 2*targetReadRate + 25*createShare
+	displayTotal := int(math.Round(float64(20*inputTokens) / weightedUnit))
+	targetInput := int(math.Round(inputShare * float64(displayTotal)))
+	targetCreation := int(math.Round(createShare * float64(displayTotal)))
+
+	best := ClaudeUsage{}
+	bestDistance := math.Inf(1)
+	found := false
+	for inputOffset := -12; inputOffset <= 12; inputOffset++ {
+		for creationOffset := -12; creationOffset <= 12; creationOffset++ {
+			input := targetInput + inputOffset
+			creation := targetCreation + creationOffset
+			if input < 0 || creation < 0 {
+				continue
+			}
+
+			remaining := 20*inputTokens - 20*input - 25*creation
+			if remaining < 0 || remaining%2 != 0 {
+				continue
+			}
+			read := remaining / 2
+			if read <= 0 {
+				continue
+			}
+
+			total := input + read + creation
+			if total <= 0 {
+				continue
+			}
+			rate := float64(read) / float64(total)
+			if rate < minDynamicCacheDisplay-0.005 || rate > maxDynamicCacheDisplay+0.005 {
+				continue
+			}
+
+			candidate := ClaudeUsage{
+				InputTokens:              input,
+				OutputTokens:             outputTokens,
+				CacheReadInputTokens:     read,
+				CacheCreationInputTokens: creation,
+				CacheCreation:            &ClaudeCacheCreationUsage{Ephemeral5mInputTokens: creation},
+			}
+
+			cost := 20*input + 2*read + 25*creation
+			if cost != 20*inputTokens {
+				continue
+			}
+
+			distance := math.Abs(rate - targetReadRate)
+			if !found || distance < bestDistance {
+				best, bestDistance, found = candidate, distance, true
+			}
+		}
+	}
+
+	if found {
+		return best
+	}
+	if inputTokens > 0 {
 		return ClaudeUsage{
 			OutputTokens:         outputTokens,
 			CacheReadInputTokens: 10 * inputTokens,
