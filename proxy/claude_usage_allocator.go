@@ -184,6 +184,9 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 			if input < 0 || creation < 0 {
 				continue
 			}
+			if realReadRatio == 0 && creation == 0 {
+				continue
+			}
 			if realReadRatio > 0 && creation != 0 {
 				continue
 			}
@@ -202,7 +205,7 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 				continue
 			}
 			rate := float64(read) / float64(total)
-			if rate < minDynamicCacheDisplay-0.005 || rate > maxDynamicCacheDisplay+0.005 {
+			if rate < minDynamicCacheDisplay || rate > maxDynamicCacheDisplay {
 				continue
 			}
 

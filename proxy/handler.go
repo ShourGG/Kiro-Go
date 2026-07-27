@@ -949,7 +949,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 				"model":         anthropicResponseModel(model),
 				"stop_reason":   nil,
 				"stop_sequence": nil,
-				"usage":         claudeUsageMap(claudeUsageFromPromptCache(cacheProfile, startInputTokens, 0, cacheUsage)),
+				"usage":         claudeUsageMap(dynamicClaudeUsageFromCache(cacheProfile, startInputTokens, 0, cacheUsage)),
 			},
 		})
 		messageStarted = true
@@ -1341,7 +1341,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 		}
 
 		ensureMessageStart()
-		finalClaudeUsage := claudeUsageFromPromptCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
+		finalClaudeUsage := dynamicClaudeUsageFromCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
 		h.sendSSE(w, flusher, "message_delta", map[string]interface{}{
 			"type": "message_delta",
 			"delta": map[string]interface{}{
@@ -1625,7 +1625,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 		}
 
 		resp := KiroToClaudeResponse(finalContent, responseThinkingContent, includeEmptyThinkingBlock, toolUses, inputTokens, outputTokens, model)
-		resp.Usage = claudeUsageFromPromptCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
+		resp.Usage = dynamicClaudeUsageFromCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		json.NewEncoder(w).Encode(resp)
 		return
@@ -1672,6 +1672,28 @@ func (h *Handler) computeCacheReadRatio(profile *promptCacheProfile, cacheKey, m
 		ratio = 1
 	}
 	return ratio
+}
+
+// dynamicClaudeUsageFromCache keeps the response usage in the high-cache
+// display range while using the tracked cache state to decide whether a
+// request is cold (and therefore includes a creation component).
+func dynamicClaudeUsageFromCache(profile *promptCacheProfile, inputTokens, outputTokens int, cacheUsage promptCacheUsage) ClaudeUsage {
+	totalInput := inputTokens
+	if profile != nil && profile.TotalInputTokens > 0 {
+		totalInput = profile.TotalInputTokens
+	}
+	if totalInput <= 0 {
+		totalInput = cacheUsage.CacheReadInputTokens + cacheUsage.CacheCreationInputTokens
+	}
+
+	realReadRatio := 0.0
+	if totalInput > 0 && cacheUsage.CacheReadInputTokens > 0 {
+		realReadRatio = float64(cacheUsage.CacheReadInputTokens) / float64(totalInput)
+		if realReadRatio > 1 {
+			realReadRatio = 1
+		}
+	}
+	return dynamicCacheClaudeUsage(inputTokens, outputTokens, realReadRatio)
 }
 
 func (h *Handler) sendClaudeError(w http.ResponseWriter, status int, errType, message string) {

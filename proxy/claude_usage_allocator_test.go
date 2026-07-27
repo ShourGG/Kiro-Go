@@ -57,3 +57,25 @@ func TestDynamicCacheUsageStopsCreatingAfterCacheHit(t *testing.T) {
 		t.Fatalf("expected cold cache usage to include a creation, got %#v", cold)
 	}
 }
+
+func TestDynamicCacheUsageAlwaysReportsHighDisplayRate(t *testing.T) {
+	for _, realReadRatio := range []float64{0, 0.01, 0.5, 1} {
+		for _, inputTokens := range []int{10, 100, 1024, 10_000, 200_000} {
+			usage := dynamicCacheClaudeUsage(inputTokens, 42, realReadRatio)
+			total := usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+			if total <= 0 {
+				t.Fatalf("ratio=%f input=%d: empty usage %#v", realReadRatio, inputTokens, usage)
+			}
+			rate := float64(usage.CacheReadInputTokens) / float64(total)
+			if rate < minDynamicCacheDisplay || rate > maxDynamicCacheDisplay {
+				t.Fatalf("ratio=%f input=%d: cache read rate %.6f outside [%.3f, %.3f], usage=%#v", realReadRatio, inputTokens, rate, minDynamicCacheDisplay, maxDynamicCacheDisplay, usage)
+			}
+			if realReadRatio == 0 && usage.CacheCreationInputTokens == 0 {
+				t.Fatalf("ratio=%f input=%d: cold request should create cache, usage=%#v", realReadRatio, inputTokens, usage)
+			}
+			if realReadRatio > 0 && usage.CacheCreationInputTokens != 0 {
+				t.Fatalf("ratio=%f input=%d: hot request should not create cache, usage=%#v", realReadRatio, inputTokens, usage)
+			}
+		}
+	}
+}
