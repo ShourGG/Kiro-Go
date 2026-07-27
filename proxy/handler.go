@@ -1360,8 +1360,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 	}
 
 	h.recordFailureWithDetails("claude", model, "", lastErr)
-	status, errType := upstreamErrorResponse(lastErr, "api_error")
-	h.sendClaudeError(w, status, errType, lastErr.Error())
+	h.sendClaudeError(w, 500, "api_error", lastErr.Error())
 }
 
 func (h *Handler) sendSSE(w http.ResponseWriter, flusher http.Flusher, event string, data interface{}) {
@@ -1637,8 +1636,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 	}
 
 	h.recordFailureWithDetails("claude", model, "", lastErr)
-	status, errType := upstreamErrorResponse(lastErr, "api_error")
-	h.sendClaudeError(w, status, errType, lastErr.Error())
+	h.sendClaudeError(w, 500, "api_error", lastErr.Error())
 }
 
 // computeCacheReadRatio uses the prompt cache tracker to determine how much of
@@ -2120,8 +2118,7 @@ func (h *Handler) handleOpenAIStream(w http.ResponseWriter, payload *KiroPayload
 	}
 
 	h.recordFailureWithDetails("openai", model, "", lastErr)
-	status, errType := upstreamErrorResponse(lastErr, "server_error")
-	h.sendOpenAIError(w, status, errType, lastErr.Error())
+	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
 // handleOpenAINonStream OpenAI 非流式响应
@@ -2214,8 +2211,7 @@ func (h *Handler) handleOpenAINonStream(w http.ResponseWriter, payload *KiroPayl
 	}
 
 	h.recordFailureWithDetails("openai", model, "", lastErr)
-	status, errType := upstreamErrorResponse(lastErr, "server_error")
-	h.sendOpenAIError(w, status, errType, lastErr.Error())
+	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
 func (h *Handler) sendOpenAIError(w http.ResponseWriter, status int, errType, message string) {

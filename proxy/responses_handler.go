@@ -220,8 +220,7 @@ func (h *Handler) handleResponsesNonStream(
 		return
 	}
 	h.recordFailureWithDetails("responses", model, "", lastErr)
-	status, errType := upstreamErrorResponse(lastErr, "server_error")
-	h.sendOpenAIError(w, status, errType, lastErr.Error())
+	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
 func buildResponsesObject(

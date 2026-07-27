@@ -1,9 +1,6 @@
 package proxy
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 func TestAccountFailureClassifiers(t *testing.T) {
 	tests := []struct {
@@ -21,25 +18,6 @@ func TestAccountFailureClassifiers(t *testing.T) {
 	for _, tc := range tests {
 		if !tc.fn(tc.msg) {
 			t.Fatalf("%s classifier did not match %q", tc.name, tc.msg)
-		}
-	}
-}
-
-func TestUpstreamErrorResponse(t *testing.T) {
-	tests := []struct {
-		err        error
-		wantStatus int
-		wantType   string
-	}{
-		{errors.New("quota exhausted on Kiro CLI"), 429, "rate_limit_error"},
-		{errors.New("HTTP 502: Upstream service temporarily unavailable"), 503, "api_error"},
-		{errors.New("HTTP 500: malformed upstream response"), 500, "api_error"},
-	}
-
-	for _, tc := range tests {
-		status, errType := upstreamErrorResponse(tc.err, "api_error")
-		if status != tc.wantStatus || errType != tc.wantType {
-			t.Fatalf("upstreamErrorResponse(%q) = (%d, %q), want (%d, %q)", tc.err, status, errType, tc.wantStatus, tc.wantType)
 		}
 	}
 }

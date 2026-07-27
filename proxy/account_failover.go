@@ -13,34 +13,6 @@ func isQuotaErrorMessage(msg string) bool {
 	return strings.Contains(msg, "429") || strings.Contains(msg, "quota")
 }
 
-func isTransientUpstreamErrorMessage(msg string) bool {
-	msg = strings.ToLower(msg)
-	return strings.Contains(msg, "upstream service temporarily unavailable") ||
-		strings.Contains(msg, "temporarily unavailable") ||
-		strings.Contains(msg, "unexpectedly high load") ||
-		strings.Contains(msg, "model_temporarily") ||
-		strings.Contains(msg, "http 502") ||
-		strings.Contains(msg, "http 503") ||
-		strings.Contains(msg, "http 504")
-}
-
-// upstreamErrorResponse prevents quota and temporary Kiro failures from being
-// flattened into a final HTTP 500 after every eligible account was tried.
-func upstreamErrorResponse(err error, defaultType string) (int, string) {
-	if err == nil {
-		return 503, defaultType
-	}
-	msg := err.Error()
-	switch {
-	case isQuotaErrorMessage(msg):
-		return 429, "rate_limit_error"
-	case isTransientUpstreamErrorMessage(msg):
-		return 503, defaultType
-	default:
-		return 500, defaultType
-	}
-}
-
 func isOverageErrorMessage(msg string) bool {
 	msg = strings.ToLower(msg)
 	return strings.Contains(msg, "402") && strings.Contains(msg, "overage")
