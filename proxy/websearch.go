@@ -571,7 +571,7 @@ func (h *Handler) handleWebSearchRequest(w http.ResponseWriter, req *ClaudeReque
 		"stop_reason":   "end_turn",
 		"stop_sequence": nil,
 		"usage": func() map[string]interface{} {
-			usage := claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens))
+			usage := claudeUsageMap(rawClaudeUsage(inputTokens, outputTokens))
 			usage["server_tool_use"] = map[string]interface{}{
 				"web_search_requests": 1,
 			}
@@ -612,7 +612,7 @@ func (h *Handler) streamWebSearchSSE(
 			"content":       []interface{}{},
 			"stop_reason":   nil,
 			"stop_sequence": nil,
-			"usage":         claudeUsageMap(highCacheClaudeUsage(inputTokens, 0)),
+			"usage":         claudeUsageMap(rawClaudeUsage(inputTokens, 0)),
 		},
 	})
 
@@ -687,7 +687,7 @@ func (h *Handler) streamWebSearchSSE(
 		"type":  "message_delta",
 		"delta": map[string]interface{}{"stop_reason": "end_turn"},
 		"usage": func() map[string]interface{} {
-			usage := claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens))
+			usage := claudeUsageMap(rawClaudeUsage(inputTokens, outputTokens))
 			usage["server_tool_use"] = map[string]interface{}{
 				"web_search_requests": 1,
 			}

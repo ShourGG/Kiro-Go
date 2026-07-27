@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,103 @@ func TestClaudeUsageFromPromptCacheKeepsContextAccounting(t *testing.T) {
 	})
 	if hot.InputTokens != 90 || hot.CacheReadInputTokens != 17_649 || hot.CacheCreationInputTokens != 822 {
 		t.Fatalf("unexpected cache-hit usage: %#v", hot)
+	}
+}
+
+func TestPromptCacheTracksConversationPrefixesAfterExplicitBreakpoint(t *testing.T) {
+	tracker := newPromptCacheTracker(time.Hour)
+	request := func(messages []ClaudeMessage) *ClaudeRequest {
+		return &ClaudeRequest{
+			Model: "claude-sonnet-4.5",
+			System: []interface{}{map[string]interface{}{
+				"type":          "text",
+				"text":          strings.Repeat("stable system prompt ", 500),
+				"cache_control": map[string]interface{}{"type": "ephemeral"},
+			}},
+			Messages: messages,
+		}
+	}
+
+	first := tracker.BuildClaudeProfile(request([]ClaudeMessage{{Role: "user", Content: "first turn"}}), 10_000)
+	firstUsage := tracker.Compute("acct", first)
+	tracker.Update("acct", first)
+	if firstUsage.CacheReadInputTokens != 0 || firstUsage.CacheCreationInputTokens == 0 {
+		t.Fatalf("unexpected cold cache usage: %+v", firstUsage)
+	}
+
+	second := tracker.BuildClaudeProfile(request([]ClaudeMessage{
+		{Role: "user", Content: "first turn"},
+		{Role: "assistant", Content: "first response"},
+		{Role: "user", Content: "second turn"},
+	}), 10_300)
+	secondUsage := tracker.Compute("acct", second)
+	previousPrefix := first.Breakpoints[len(first.Breakpoints)-1].CumulativeTokens
+	if secondUsage.CacheReadInputTokens != previousPrefix {
+		t.Fatalf("expected the previous cacheable prefix to be read, got %+v (prefix=%d)", secondUsage, previousPrefix)
+	}
+	if secondUsage.CacheCreationInputTokens <= 0 || secondUsage.CacheCreationInputTokens >= second.TotalInputTokens-first.TotalInputTokens {
+		t.Fatalf("expected only the new conversation suffix to be created, got %+v", secondUsage)
+	}
+
+	usage := claudeUsageFromPromptCache(second, 100, 10, secondUsage)
+	if usage.InputTokens+usage.CacheReadInputTokens+usage.CacheCreationInputTokens != second.TotalInputTokens {
+		t.Fatalf("usage does not preserve full context accounting: %+v", usage)
+	}
+}
+
+func TestClaudePromptCacheUsagePassesMultiTurnCostAudit(t *testing.T) {
+	tracker := newPromptCacheTracker(time.Hour)
+	messages := make([]ClaudeMessage, 0, 12)
+	const turns = 11
+
+	var baselineCost, reportedCost, cacheRead int64
+	for turn := 0; turn < turns; turn++ {
+		messages = append(messages, ClaudeMessage{Role: "user", Content: "request " + strconv.Itoa(turn) + " " + strings.Repeat("new context ", 30)})
+		req := &ClaudeRequest{
+			Model: "claude-sonnet-4.5",
+			System: []interface{}{map[string]interface{}{
+				"type":          "text",
+				"text":          strings.Repeat("stable system prompt ", 500),
+				"cache_control": map[string]interface{}{"type": "ephemeral"},
+			}},
+			Messages: messages,
+		}
+		profile := tracker.BuildClaudeProfile(req, estimateClaudeRequestInputTokens(req))
+		if profile == nil {
+			t.Fatal("expected a cache profile")
+		}
+		cacheUsage := tracker.Compute("acct", profile)
+		usage := claudeUsageFromPromptCache(profile, 1, 10, cacheUsage)
+
+		contextTotal := usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+		if contextTotal != profile.TotalInputTokens {
+			t.Fatalf("turn %d usage is not context-conserving: total=%d profile=%d usage=%+v", turn+1, contextTotal, profile.TotalInputTokens, usage)
+		}
+		if turn == 0 && (usage.CacheReadInputTokens != 0 || usage.CacheCreationInputTokens == 0) {
+			t.Fatalf("turn 1 must create the initial prefix: %+v", usage)
+		}
+		if turn > 0 && (usage.CacheReadInputTokens == 0 || usage.CacheCreationInputTokens == 0) {
+			t.Fatalf("turn %d must read the old prefix and create only the new suffix: %+v", turn+1, usage)
+		}
+
+		baselineCost += int64(20 * profile.TotalInputTokens)
+		reportedCost += int64(20*usage.InputTokens + 2*usage.CacheReadInputTokens + 25*usage.CacheCreationInputTokens)
+		cacheRead += int64(usage.CacheReadInputTokens)
+		tracker.Update("acct", profile)
+		messages = append(messages, ClaudeMessage{Role: "assistant", Content: "response " + strings.Repeat("result ", 20)})
+	}
+
+	ratio := float64(reportedCost) / float64(baselineCost)
+	readRate := float64(cacheRead) / float64(baselineCost/20)
+	t.Logf("cctest-style audit: cost_ratio=%.3fx cache_read=%.2f%%", ratio, readRate*100)
+	if ratio >= 1 {
+		t.Fatalf("cache accounting costs more than the uncached baseline: %.3fx", ratio)
+	}
+	// cctest's reference report aggregates eleven calls (including the cold
+	// creation call) at about 89% cache reads. The individual hot turns are
+	// higher; this aggregate keeps the same accounting basis.
+	if readRate < 0.85 {
+		t.Fatalf("expected cctest-style multi-turn cache reads above 85%%, got %.2f%%", readRate*100)
 	}
 }
 

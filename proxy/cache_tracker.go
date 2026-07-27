@@ -107,21 +107,23 @@ func (t *promptCacheTracker) BuildClaudeProfile(req *ClaudeRequest, totalInputTo
 	hasher := sha256.New()
 	breakpoints := make([]promptCacheBreakpoint, 0)
 	cumulativeTokens := 0
+	explicitBreakpointSeen := false
 
 	for _, block := range blocks {
 		canonical := canonicalizeCacheValue(block.Value)
 		writeHashChunk(hasher, canonical)
 		cumulativeTokens += block.Tokens
 
-		// Determine whether this block acts as a cache breakpoint:
-		//   1) Explicit cache_control on the block itself.
-		//   2) Once any explicit breakpoint has been seen, every message-end
-		//      boundary becomes an implicit breakpoint so that multi-turn
-		//      conversations can hit earlier stored prefixes.
+		// An explicit cache_control starts an Anthropic-compatible cacheable
+		// conversation. Each following complete message then becomes a prefix
+		// that a later turn can read, while the new turn creates only its delta.
 		breakpointTTL := time.Duration(0)
 		if block.TTL > 0 {
 			breakpointTTL = block.TTL
+			explicitBreakpointSeen = true
 		} else if block.IsStablePrefix {
+			breakpointTTL = defaultPromptCacheTTL
+		} else if explicitBreakpointSeen && block.IsMessageEnd {
 			breakpointTTL = defaultPromptCacheTTL
 		}
 
@@ -182,14 +184,6 @@ func (t *promptCacheTracker) Compute(accountID string, profile *promptCacheProfi
 			CacheCreation5mInputTokens: cache5m,
 			CacheCreation1hInputTokens: cache1h,
 		}
-	}
-
-	// Cap cacheable tokens at 85% of total input to ensure a realistic
-	// uncached portion. The newest content in a request is never fully
-	// served from cache on the current turn.
-	maxCacheable := int(float64(profile.TotalInputTokens) * 0.85)
-	if lastTokens > maxCacheable {
-		lastTokens = maxCacheable
 	}
 
 	matchedTokens := 0

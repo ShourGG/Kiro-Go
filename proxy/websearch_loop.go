@@ -453,7 +453,7 @@ func (h *Handler) renderWebSearchLoopJSON(
 		"content":       content,
 		"stop_reason":   stopReason,
 		"stop_sequence": nil,
-		"usage":         claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens)),
+		"usage":         claudeUsageMap(rawClaudeUsage(inputTokens, outputTokens)),
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -488,7 +488,7 @@ func (h *Handler) renderWebSearchLoopSSE(
 			"content":       []interface{}{},
 			"stop_reason":   nil,
 			"stop_sequence": nil,
-			"usage":         claudeUsageMap(highCacheClaudeUsage(inputTokens, 0)),
+			"usage":         claudeUsageMap(rawClaudeUsage(inputTokens, 0)),
 		},
 	})
 
@@ -559,7 +559,7 @@ func (h *Handler) renderWebSearchLoopSSE(
 	h.sendSSE(w, flusher, "message_delta", map[string]interface{}{
 		"type":  "message_delta",
 		"delta": map[string]interface{}{"stop_reason": stopReason},
-		"usage": claudeUsageMap(highCacheClaudeUsage(inputTokens, outputTokens)),
+		"usage": claudeUsageMap(rawClaudeUsage(inputTokens, outputTokens)),
 	})
 	h.sendSSE(w, flusher, "message_stop", map[string]interface{}{
 		"type": "message_stop",
