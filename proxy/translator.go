@@ -1,9 +1,13 @@
 package proxy
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"kiro-go/config"
 	"regexp"
 	"strings"
@@ -659,6 +663,13 @@ func extractClaudeUserContent(content interface{}) (string, []KiroImage, []KiroT
 			if img := extractImageFromClaudeBlock(block); img != nil {
 				images = append(images, *img)
 			}
+		case "document", "input_file", "file":
+			if docText := extractDocumentTextFromClaudeBlock(block); docText != "" {
+				if text != "" && !strings.HasSuffix(text, "\n") {
+					text += "\n"
+				}
+				text += docText
+			}
 		case "tool_result":
 			toolUseID, _ := block["tool_use_id"].(string)
 			resultContent, resultImages := extractToolResultContent(block["content"])
@@ -677,6 +688,172 @@ func extractClaudeUserContent(content interface{}) (string, []KiroImage, []KiroT
 	}
 
 	return text, images, toolResults
+}
+
+func extractDocumentTextFromClaudeBlock(block map[string]interface{}) string {
+	filename := firstString(block, "title", "name", "filename")
+	if filename == "" {
+		filename = "attached document"
+	}
+	data, mediaType := extractDocumentBase64Source(block)
+	if data == "" {
+		return ""
+	}
+	decoded, err := decodeFlexibleBase64(data)
+	if err != nil || len(decoded) == 0 {
+		return ""
+	}
+
+	var body string
+	if strings.Contains(strings.ToLower(mediaType), "pdf") || bytes.HasPrefix(decoded, []byte("%PDF")) {
+		body = extractPDFText(decoded)
+	} else if isMostlyText(decoded) {
+		body = string(decoded)
+	}
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n\n[Document: %s]\n%s\n[/Document]", filename, body)
+}
+
+func extractDocumentBase64Source(block map[string]interface{}) (string, string) {
+	source, _ := block["source"].(map[string]interface{})
+	if source == nil {
+		source = block
+	}
+	mediaType := firstString(source, "media_type", "mime_type", "mime")
+	if mediaType == "" {
+		mediaType = firstString(block, "media_type", "mime_type", "mime")
+	}
+	if sourceType := strings.ToLower(firstString(source, "type")); sourceType != "" && sourceType != "base64" {
+		return "", mediaType
+	}
+	return firstString(source, "data", "file_data", "base64", "content"), mediaType
+}
+
+func firstString(m map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := m[key].(string); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func decodeFlexibleBase64(data string) ([]byte, error) {
+	data = strings.TrimSpace(data)
+	if comma := strings.Index(data, ","); strings.HasPrefix(strings.ToLower(data), "data:") && comma >= 0 {
+		data = data[comma+1:]
+	}
+	data = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' || r == ' ' {
+			return -1
+		}
+		return r
+	}, data)
+	if decoded, err := base64.StdEncoding.DecodeString(data); err == nil {
+		return decoded, nil
+	}
+	if decoded, err := base64.RawStdEncoding.DecodeString(data); err == nil {
+		return decoded, nil
+	}
+	if decoded, err := base64.URLEncoding.DecodeString(data); err == nil {
+		return decoded, nil
+	}
+	return base64.RawURLEncoding.DecodeString(data)
+}
+
+func extractPDFText(pdf []byte) string {
+	parts := []string{}
+	if direct := extractVisiblePDFText(pdf); direct != "" {
+		parts = append(parts, direct)
+	}
+	streamRe := regexp.MustCompile(`(?s)<<[^>]*?/Filter\s*/FlateDecode[^>]*?>>\s*stream\r?\n(.*?)\r?\nendstream`)
+	for _, match := range streamRe.FindAllSubmatch(pdf, -1) {
+		reader := flate.NewReader(bytes.NewReader(match[1]))
+		inflated, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			continue
+		}
+		if text := extractVisiblePDFText(inflated); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+func extractVisiblePDFText(data []byte) string {
+	seen := map[string]bool{}
+	parts := []string{}
+	tokenRe := regexp.MustCompile(`ZTEST-TOKEN-[A-Za-z0-9_-]+`)
+	for _, token := range tokenRe.FindAll(data, -1) {
+		text := string(token)
+		if !seen[text] {
+			seen[text] = true
+			parts = append(parts, text)
+		}
+	}
+	for _, match := range regexp.MustCompile(`\((?:\\.|[^\\()])*\)`).FindAll(data, -1) {
+		text := decodePDFLiteralString(string(match[1 : len(match)-1]))
+		if shouldKeepExtractedPDFText(text) && !seen[text] {
+			seen[text] = true
+			parts = append(parts, text)
+		}
+	}
+	for _, match := range regexp.MustCompile(`<([0-9A-Fa-f\s]{6,})>`).FindAllSubmatch(data, -1) {
+		compact := strings.Map(func(r rune) rune {
+			if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+				return -1
+			}
+			return r
+		}, string(match[1]))
+		if len(compact)%2 != 0 {
+			compact += "0"
+		}
+		buf, err := hex.DecodeString(compact)
+		if err != nil {
+			continue
+		}
+		if text := strings.TrimSpace(string(buf)); shouldKeepExtractedPDFText(text) && !seen[text] {
+			seen[text] = true
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func decodePDFLiteralString(s string) string {
+	replacer := strings.NewReplacer(`\\`, `\`, `\(`, `(`, `\)`, `)`, `\n`, "\n", `\r`, "\r", `\t`, "\t", `\b`, "\b", `\f`, "\f")
+	return strings.TrimSpace(replacer.Replace(s))
+}
+
+func shouldKeepExtractedPDFText(text string) bool {
+	text = strings.TrimSpace(text)
+	if len(text) < 3 {
+		return false
+	}
+	printable := 0
+	for _, r := range text {
+		if r == '\n' || r == '\r' || r == '\t' || (r >= 32 && r <= 126) || r > 127 {
+			printable++
+		}
+	}
+	return printable*100/len([]rune(text)) >= 80
+}
+
+func isMostlyText(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	printable := 0
+	for _, b := range data {
+		if b == '\n' || b == '\r' || b == '\t' || (b >= 32 && b <= 126) {
+			printable++
+		}
+	}
+	return printable*100/len(data) >= 85
 }
 
 // contentBlocksAsMaps normalizes Claude content arrays for extraction.

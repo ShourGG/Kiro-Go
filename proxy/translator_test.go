@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strings"
 	"testing"
@@ -529,6 +530,34 @@ func TestClaudeToolResultImageAttachedToCurrentMessage(t *testing.T) {
 	}
 	if strings.TrimSpace(cur.UserInputMessageContext.ToolResults[0].Content[0].Text) == "" {
 		t.Fatalf("expected non-empty placeholder text for image-only tool result")
+	}
+}
+
+func TestClaudePDFDocumentTextIncludedInCurrentMessage(t *testing.T) {
+	const token = "ZTEST-TOKEN-0bf64539"
+	pdf := "%PDF-1.4\n1 0 obj <<>> endobj\n2 0 obj << /Length 54 >> stream\nBT /F1 12 Tf 72 720 Td (identifier " + token + ") Tj ET\nendstream\nendobj\n%%EOF"
+	req := &ClaudeRequest{
+		Model: "claude-opus-4.8",
+		Messages: []ClaudeMessage{{Role: "user", Content: []interface{}{
+			map[string]interface{}{
+				"type": "document",
+				"source": map[string]interface{}{
+					"type":       "base64",
+					"media_type": "application/pdf",
+					"data":       base64.StdEncoding.EncodeToString([]byte(pdf)),
+				},
+			},
+			map[string]interface{}{"type": "text", "text": "Extract the ZTEST token from the PDF."},
+		}}},
+	}
+
+	payload := ClaudeToKiro(req, false)
+	content := payload.ConversationState.CurrentMessage.UserInputMessage.Content
+	if !strings.Contains(content, token) {
+		t.Fatalf("expected PDF token in Kiro content, got %q", content)
+	}
+	if strings.Contains(content, "No file") {
+		t.Fatalf("document should be represented as extracted text, got %q", content)
 	}
 }
 
