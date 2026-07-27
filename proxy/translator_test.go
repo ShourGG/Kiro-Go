@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -281,6 +282,16 @@ func TestKiroToClaudeResponseCanEmitEmptyThinkingBlock(t *testing.T) {
 	}
 	if resp.Content[1].Type != "text" || resp.Content[1].Text != "final answer" {
 		t.Fatalf("expected text block to be preserved, got %#v", resp.Content[1])
+	}
+}
+
+func TestKiroToClaudeResponseUsesAnthropicIDAndModel(t *testing.T) {
+	resp := KiroToClaudeResponse("ok", "", false, nil, 10, 20, "claude-opus-4.8")
+	if !regexp.MustCompile(`^msg_[A-Za-z0-9]{18,40}$`).MatchString(resp.ID) {
+		t.Fatalf("expected Anthropic-shaped id, got %q", resp.ID)
+	}
+	if resp.Model != "claude-opus-4-8" {
+		t.Fatalf("expected dashed Anthropic model, got %q", resp.Model)
 	}
 }
 

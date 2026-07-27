@@ -96,6 +96,24 @@ func TestPromptCacheTracksRequestsWithoutCacheControl(t *testing.T) {
 	}
 }
 
+func TestPromptCacheWithoutCacheControlDoesNotCreateOnNewTurn(t *testing.T) {
+	tracker := newPromptCacheTracker(time.Hour)
+	base := &ClaudeRequest{
+		Model:    "claude-sonnet-4.5",
+		System:   strings.Repeat("stable system prompt ", 500),
+		Messages: []ClaudeMessage{{Role: "user", Content: "first turn"}},
+	}
+	first := tracker.BuildClaudeProfile(base, 4096)
+	tracker.Update("acct", first)
+
+	followup := *base
+	followup.Messages = append(append([]ClaudeMessage(nil), base.Messages...), ClaudeMessage{Role: "assistant", Content: "answer"}, ClaudeMessage{Role: "user", Content: "next turn"})
+	usage := tracker.Compute("acct", tracker.BuildClaudeProfile(&followup, 4600))
+	if usage.CacheReadInputTokens == 0 || usage.CacheCreationInputTokens != 0 {
+		t.Fatalf("expected stable-prefix read without a new default creation, got %+v", usage)
+	}
+}
+
 func TestPromptCacheEvictsLeastRecentlyUsedEntry(t *testing.T) {
 	tracker := newPromptCacheTracker(time.Hour)
 	tracker.maxEntriesPerAccount = 1

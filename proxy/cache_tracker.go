@@ -107,7 +107,6 @@ func (t *promptCacheTracker) BuildClaudeProfile(req *ClaudeRequest, totalInputTo
 	hasher := sha256.New()
 	breakpoints := make([]promptCacheBreakpoint, 0)
 	cumulativeTokens := 0
-	var activeTTL time.Duration
 
 	for _, block := range blocks {
 		canonical := canonicalizeCacheValue(block.Value)
@@ -122,15 +121,8 @@ func (t *promptCacheTracker) BuildClaudeProfile(req *ClaudeRequest, totalInputTo
 		breakpointTTL := time.Duration(0)
 		if block.TTL > 0 {
 			breakpointTTL = block.TTL
-			activeTTL = block.TTL
-		} else if block.IsMessageEnd {
-			// Kiro does not expose Anthropic cache_control upstream. Track each
-			// completed message with the default TTL so identical conversational
-			// prefixes can remain on the same account even when clients omit it.
-			breakpointTTL = activeTTL
-			if breakpointTTL <= 0 {
-				breakpointTTL = defaultPromptCacheTTL
-			}
+		} else if block.IsStablePrefix {
+			breakpointTTL = defaultPromptCacheTTL
 		}
 
 		if breakpointTTL <= 0 {
@@ -313,15 +305,18 @@ func (t *promptCacheTracker) pruneExpiredLocked(now time.Time) {
 }
 
 type cacheablePromptBlock struct {
-	Value        interface{}
-	Tokens       int
-	TTL          time.Duration
-	IsMessageEnd bool
+	Value          interface{}
+	Tokens         int
+	TTL            time.Duration
+	IsMessageEnd   bool
+	IsStablePrefix bool
 }
 
 func flattenClaudeCacheBlocks(req *ClaudeRequest) []cacheablePromptBlock {
 	blocks := make([]cacheablePromptBlock, 0)
-	blocks = append(blocks, buildCachePreludeBlock(req))
+	prelude := buildCachePreludeBlock(req)
+	prelude.IsStablePrefix = true
+	blocks = append(blocks, prelude)
 
 	for toolIndex, tool := range req.Tools {
 		toolValue := map[string]interface{}{
@@ -333,9 +328,10 @@ func flattenClaudeCacheBlocks(req *ClaudeRequest) []cacheablePromptBlock {
 		}
 		fingerprintValue := stripCachePositionKeys(toolValue)
 		blocks = append(blocks, cacheablePromptBlock{
-			Value:  fingerprintValue,
-			Tokens: estimateApproxTokens(canonicalizeCacheValue(fingerprintValue)),
-			TTL:    normalizePromptCacheTTL(extractPromptCacheTTL(tool)),
+			Value:          fingerprintValue,
+			Tokens:         estimateApproxTokens(canonicalizeCacheValue(fingerprintValue)),
+			TTL:            normalizePromptCacheTTL(extractPromptCacheTTL(tool)),
+			IsStablePrefix: true,
 		})
 	}
 
@@ -370,14 +366,14 @@ func appendSystemCacheBlocks(blocks *[]cacheablePromptBlock, system interface{})
 				"type": "text",
 				"text": v,
 			},
-		}, false)
+		}, false, true)
 	case []interface{}:
 		for i, block := range v {
 			appendPromptBlock(blocks, map[string]interface{}{
 				"kind":         "system",
 				"system_index": i,
 				"block":        block,
-			}, false)
+			}, false, true)
 		}
 	case []string:
 		for i, block := range v {
@@ -388,7 +384,7 @@ func appendSystemCacheBlocks(blocks *[]cacheablePromptBlock, system interface{})
 					"type": "text",
 					"text": block,
 				},
-			}, false)
+			}, false, true)
 		}
 	}
 }
@@ -406,7 +402,7 @@ func appendMessageCacheBlocks(blocks *[]cacheablePromptBlock, messageIndex int, 
 				"type": "text",
 				"text": content,
 			},
-		}, true)
+		}, true, false)
 	case []interface{}:
 		lastIdx := len(content) - 1
 		for blockIndex, block := range content {
@@ -416,7 +412,7 @@ func appendMessageCacheBlocks(blocks *[]cacheablePromptBlock, messageIndex int, 
 				"role":          role,
 				"block_index":   blockIndex,
 				"block":         block,
-			}, blockIndex == lastIdx)
+			}, blockIndex == lastIdx, false)
 		}
 	default:
 		if content != nil {
@@ -426,12 +422,12 @@ func appendMessageCacheBlocks(blocks *[]cacheablePromptBlock, messageIndex int, 
 				"role":          role,
 				"block_index":   0,
 				"block":         content,
-			}, true)
+			}, true, false)
 		}
 	}
 }
 
-func appendPromptBlock(blocks *[]cacheablePromptBlock, wrapper map[string]interface{}, isMessageEnd bool) {
+func appendPromptBlock(blocks *[]cacheablePromptBlock, wrapper map[string]interface{}, isMessageEnd, isStablePrefix bool) {
 	blockValue := wrapper["block"]
 	ttl := normalizePromptCacheTTL(extractPromptCacheTTL(blockValue))
 
@@ -445,10 +441,11 @@ func appendPromptBlock(blocks *[]cacheablePromptBlock, wrapper map[string]interf
 	fingerprintValue := stripCachePositionKeys(wrapper)
 	canonical := canonicalizeCacheValue(fingerprintValue)
 	*blocks = append(*blocks, cacheablePromptBlock{
-		Value:        fingerprintValue,
-		Tokens:       estimateApproxTokens(canonical),
-		TTL:          ttl,
-		IsMessageEnd: isMessageEnd,
+		Value:          fingerprintValue,
+		Tokens:         estimateApproxTokens(canonical),
+		TTL:            ttl,
+		IsMessageEnd:   isMessageEnd,
+		IsStablePrefix: isStablePrefix,
 	})
 }
 

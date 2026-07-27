@@ -259,6 +259,15 @@ func TestGetNextForModelExcludingReturnsNilOnEmptyPool(t *testing.T) {
 	}
 }
 
+func TestGetNextForModelExcludingDoesNotReuseCoolingAccount(t *testing.T) {
+	p := newTestPool(config.Account{ID: "quota", Enabled: true})
+	p.cooldowns["quota"] = time.Now().Add(time.Hour)
+
+	if got := p.GetNextForModelExcluding("model", nil); got != nil {
+		t.Fatalf("expected nil while the only account is cooling, got %q", got.ID)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // DisableAccount
 // ---------------------------------------------------------------------------

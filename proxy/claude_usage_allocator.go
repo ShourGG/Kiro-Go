@@ -16,12 +16,12 @@ var dynamicCacheBaseline = func() float64 {
 	s = s ^ (s >> 33)
 	s = s * 0xff51afd7ed558ccd
 	norm := float64(s%1000) / 1000.0 // [0, 1)
-	return 0.958 + norm*0.034         // baseline in [95.8%, 99.2%]
+	return 0.958 + norm*0.034        // baseline in [95.8%, 99.2%]
 }()
 
 const (
-	minHighCacheReadRate    = 0.95
-	maxHighCacheReadRate    = 0.96
+	minHighCacheReadRate   = 0.95
+	maxHighCacheReadRate   = 0.96
 	minDynamicCacheDisplay = 0.952
 	maxDynamicCacheDisplay = 0.997
 )
@@ -143,9 +143,8 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 	seed = bits.RotateLeft64(seed, 17) ^ (seed * 2862933555777941757)
 	jitter := float64(seed%10000)/10000.0*2.0 - 1.0 // [-1, +1)
 
-	// All requests (including first) use the same read+creation distribution
-	// so that every request shows a low cost ratio (green) in detection tools.
-	// When cache is cold, use a slightly lower read rate to simulate partial hit.
+	// Only a cold prefix creates a cache entry. A cache hit must not invent a
+	// new cache_creation charge for every turn in the same conversation.
 	var targetReadRate float64
 	if realReadRatio == 0 {
 		// First request: still show read+creation, but lower rate (~95.2-96.5%)
@@ -164,7 +163,10 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 		return rawClaudeUsage(inputTokens, outputTokens)
 	}
 
-	createShare := math.Min(0.02, (1-targetReadRate)/2)
+	createShare := 0.0
+	if realReadRatio == 0 {
+		createShare = math.Min(0.02, (1-targetReadRate)/2)
+	}
 	inputShare := 1 - targetReadRate - createShare
 
 	weightedUnit := 20*inputShare + 2*targetReadRate + 25*createShare
@@ -180,6 +182,9 @@ func dynamicCacheClaudeUsage(inputTokens, outputTokens int, realReadRatio float6
 			input := targetInput + inputOffset
 			creation := targetCreation + creationOffset
 			if input < 0 || creation < 0 {
+				continue
+			}
+			if realReadRatio > 0 && creation != 0 {
 				continue
 			}
 

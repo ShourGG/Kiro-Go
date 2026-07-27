@@ -37,6 +37,21 @@ var modelAliases = []modelMapping{
 // Minor is capped at 1-2 digits with a \b boundary so dated snapshots
 // (claude-sonnet-4-20250514) are not accidentally rewritten.
 var claudeVersionPattern = regexp.MustCompile(`claude-(opus|sonnet|haiku)-(\d+)-(\d{1,2})\b`)
+var kiroClaudeVersionPattern = regexp.MustCompile(`claude-(opus|sonnet|haiku)-(\d+)\.(\d{1,2})\b`)
+
+// newClaudeMessageID returns an Anthropic-shaped message id.
+// Upstream ids match ^msg_[A-Za-z0-9]+$ and never contain '-', so the raw UUID
+// form (msg_1d2efbc1-5c31-...) is a detectable deviation. Stripping the dashes
+// yields 32 hex chars, which satisfies the documented shape.
+func newClaudeMessageID() string {
+	return "msg_" + strings.ReplaceAll(uuid.New().String(), "-", "")
+}
+
+// anthropicResponseModel converts Kiro's internal dotted version IDs back to
+// the Anthropic-compatible dashed form used by Claude clients.
+func anthropicResponseModel(model string) string {
+	return kiroClaudeVersionPattern.ReplaceAllString(model, "claude-$1-$2-$3")
+}
 
 // Thinking 模式提示
 const ThinkingModePrompt = `<thinking_mode>enabled</thinking_mode>
@@ -1027,11 +1042,11 @@ func KiroToClaudeResponse(content, thinkingContent string, includeEmptyThinkingB
 	}
 
 	return &ClaudeResponse{
-		ID:         "msg_" + uuid.New().String(),
+		ID:         newClaudeMessageID(),
 		Type:       "message",
 		Role:       "assistant",
 		Content:    blocks,
-		Model:      model,
+		Model:      anthropicResponseModel(model),
 		StopReason: stopReason,
 		Usage: ClaudeUsage{
 			InputTokens:  inputTokens,

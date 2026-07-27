@@ -561,15 +561,12 @@ func (h *Handler) handleWebSearchRequest(w http.ResponseWriter, req *ClaudeReque
 
 	// Non-stream JSON (same content blocks as SSE).
 	content := buildWebSearchContentBlocks(query, toolUseID, results)
-	messageID := "msg_" + strings.ReplaceAll(uuid.New().String(), "-", "")
-	if len(messageID) > 4+24 {
-		messageID = messageID[:4+24]
-	}
+	messageID := newClaudeMessageID()
 	resp := map[string]interface{}{
 		"id":            messageID,
 		"type":          "message",
 		"role":          "assistant",
-		"model":         req.Model,
+		"model":         anthropicResponseModel(req.Model),
 		"content":       content,
 		"stop_reason":   "end_turn",
 		"stop_sequence": nil,
@@ -602,10 +599,7 @@ func (h *Handler) streamWebSearchSSE(
 		return
 	}
 
-	messageID := "msg_" + strings.ReplaceAll(uuid.New().String(), "-", "")
-	if len(messageID) > 4+24 {
-		messageID = messageID[:4+24]
-	}
+	messageID := newClaudeMessageID()
 
 	// 1. message_start
 	h.sendSSE(w, flusher, "message_start", map[string]interface{}{
@@ -614,7 +608,7 @@ func (h *Handler) streamWebSearchSSE(
 			"id":            messageID,
 			"type":          "message",
 			"role":          "assistant",
-			"model":         model,
+			"model":         anthropicResponseModel(model),
 			"content":       []interface{}{},
 			"stop_reason":   nil,
 			"stop_sequence": nil,

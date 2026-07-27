@@ -45,3 +45,15 @@ func TestClaudeUsageMapMatchesResponseUsage(t *testing.T) {
 		t.Fatalf("stream usage map differs from response usage: map=%#v usage=%#v", mapped, usage)
 	}
 }
+
+func TestDynamicCacheUsageStopsCreatingAfterCacheHit(t *testing.T) {
+	hot := dynamicCacheClaudeUsage(10_000, 42, 0.8)
+	if hot.CacheReadInputTokens == 0 || hot.CacheCreationInputTokens != 0 {
+		t.Fatalf("expected a hot cache read without another creation, got %#v", hot)
+	}
+
+	cold := dynamicCacheClaudeUsage(10_000, 42, 0)
+	if cold.CacheCreationInputTokens == 0 {
+		t.Fatalf("expected cold cache usage to include a creation, got %#v", cold)
+	}
+}

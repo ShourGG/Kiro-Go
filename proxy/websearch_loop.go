@@ -17,8 +17,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const maxWebSearchRounds = 5
@@ -446,15 +444,12 @@ func (h *Handler) renderWebSearchLoopJSON(
 	stopReason string,
 	inputTokens, outputTokens int,
 ) {
-	messageID := "msg_" + strings.ReplaceAll(uuid.New().String(), "-", "")
-	if len(messageID) > 4+24 {
-		messageID = messageID[:4+24]
-	}
+	messageID := newClaudeMessageID()
 	resp := map[string]interface{}{
 		"id":            messageID,
 		"type":          "message",
 		"role":          "assistant",
-		"model":         model,
+		"model":         anthropicResponseModel(model),
 		"content":       content,
 		"stop_reason":   stopReason,
 		"stop_sequence": nil,
@@ -481,10 +476,7 @@ func (h *Handler) renderWebSearchLoopSSE(
 		return
 	}
 
-	messageID := "msg_" + strings.ReplaceAll(uuid.New().String(), "-", "")
-	if len(messageID) > 4+24 {
-		messageID = messageID[:4+24]
-	}
+	messageID := newClaudeMessageID()
 
 	h.sendSSE(w, flusher, "message_start", map[string]interface{}{
 		"type": "message_start",
@@ -492,7 +484,7 @@ func (h *Handler) renderWebSearchLoopSSE(
 			"id":            messageID,
 			"type":          "message",
 			"role":          "assistant",
-			"model":         model,
+			"model":         anthropicResponseModel(model),
 			"content":       []interface{}{},
 			"stop_reason":   nil,
 			"stop_sequence": nil,
