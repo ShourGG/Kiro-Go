@@ -932,7 +932,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 	excluded := make(map[string]bool)
 	var lastErr error
 	messageStarted := false
-	cacheReadRatio := h.computeCacheReadRatio(cacheProfile, cacheKey, model, nil)
+	var cacheUsage promptCacheUsage
 
 	ensureMessageStart := func() {
 		if messageStarted {
@@ -948,7 +948,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 				"model":         anthropicResponseModel(model),
 				"stop_reason":   nil,
 				"stop_sequence": nil,
-				"usage":         claudeUsageMap(dynamicCacheClaudeUsage(startInputTokens, 0, cacheReadRatio)),
+				"usage":         claudeUsageMap(claudeUsageFromPromptCache(cacheProfile, startInputTokens, 0, cacheUsage)),
 			},
 		})
 		messageStarted = true
@@ -968,6 +968,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 			h.handleAccountFailure(account, err)
 			continue
 		}
+		cacheUsage = h.promptCache.Compute(account.ID, cacheProfile)
 		var inputTokens, outputTokens int
 		var credits float64
 		var contextInputTokens int
@@ -1339,7 +1340,7 @@ func (h *Handler) handleClaudeStream(w http.ResponseWriter, payload *KiroPayload
 		}
 
 		ensureMessageStart()
-		finalClaudeUsage := dynamicCacheClaudeUsage(inputTokens, outputTokens, cacheReadRatio)
+		finalClaudeUsage := claudeUsageFromPromptCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
 		h.sendSSE(w, flusher, "message_delta", map[string]interface{}{
 			"type": "message_delta",
 			"delta": map[string]interface{}{
@@ -1521,8 +1522,6 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 	excluded := make(map[string]bool)
 	var lastErr error
 	reqStart := time.Now()
-	cacheReadRatio := h.computeCacheReadRatio(cacheProfile, cacheKey, model, nil)
-
 	for attempt := 0; attempt < maxAccountRetryAttempts; attempt++ {
 		account := h.pool.SelectForCache(cacheKey, model, excluded)
 		if account == nil {
@@ -1537,6 +1536,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 			h.handleAccountFailure(account, err)
 			continue
 		}
+		cacheUsage := h.promptCache.Compute(account.ID, cacheProfile)
 		var content string
 		var thinkingContent string
 		var toolUses []KiroToolUse
@@ -1624,7 +1624,7 @@ func (h *Handler) handleClaudeNonStream(w http.ResponseWriter, payload *KiroPayl
 		}
 
 		resp := KiroToClaudeResponse(finalContent, responseThinkingContent, includeEmptyThinkingBlock, toolUses, inputTokens, outputTokens, model)
-		resp.Usage = dynamicCacheClaudeUsage(inputTokens, outputTokens, cacheReadRatio)
+		resp.Usage = claudeUsageFromPromptCache(cacheProfile, inputTokens, outputTokens, cacheUsage)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		json.NewEncoder(w).Encode(resp)
 		return

@@ -601,6 +601,36 @@ func buildClaudeUsageMap(inputTokens, outputTokens int, usage promptCacheUsage, 
 	return result
 }
 
+// claudeUsageFromPromptCache returns an Anthropic usage object from the local
+// prefix tracker. The profile total represents the full request context, while
+// the upstream Kiro completion usage can contain only the newly sent portion.
+func claudeUsageFromPromptCache(profile *promptCacheProfile, upstreamInputTokens, outputTokens int, usage promptCacheUsage) ClaudeUsage {
+	inputTokens := upstreamInputTokens
+	if profile != nil && profile.TotalInputTokens > 0 {
+		inputTokens = profile.TotalInputTokens
+	}
+	if inputTokens < 0 {
+		inputTokens = 0
+	}
+
+	cacheRead := minInt(maxInt(usage.CacheReadInputTokens, 0), inputTokens)
+	remaining := inputTokens - cacheRead
+	cacheCreation := minInt(maxInt(usage.CacheCreationInputTokens, 0), remaining)
+
+	creation5m := minInt(maxInt(usage.CacheCreation5mInputTokens, 0), cacheCreation)
+	creation1h := minInt(maxInt(usage.CacheCreation1hInputTokens, 0), cacheCreation-creation5m)
+	return ClaudeUsage{
+		InputTokens:              remaining - cacheCreation,
+		OutputTokens:             outputTokens,
+		CacheReadInputTokens:     cacheRead,
+		CacheCreationInputTokens: cacheCreation,
+		CacheCreation: &ClaudeCacheCreationUsage{
+			Ephemeral5mInputTokens: creation5m,
+			Ephemeral1hInputTokens: creation1h,
+		},
+	}
+}
+
 func canonicalizeCacheValue(value interface{}) string {
 	var buf bytes.Buffer
 	writeCanonicalJSON(&buf, value)

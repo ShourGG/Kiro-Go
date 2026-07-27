@@ -74,6 +74,27 @@ func TestBuildClaudeUsageMapIncludesCacheFields(t *testing.T) {
 	}
 }
 
+func TestClaudeUsageFromPromptCacheKeepsContextAccounting(t *testing.T) {
+	profile := &promptCacheProfile{TotalInputTokens: 17_739}
+	first := claudeUsageFromPromptCache(profile, 90, 97, promptCacheUsage{
+		CacheCreationInputTokens:   17_649,
+		CacheCreation5mInputTokens: 17_649,
+	})
+	if first.InputTokens != 90 || first.CacheReadInputTokens != 0 || first.CacheCreationInputTokens != 17_649 {
+		t.Fatalf("unexpected first request usage: %#v", first)
+	}
+
+	profile.TotalInputTokens = 18_561
+	hot := claudeUsageFromPromptCache(profile, 90, 138, promptCacheUsage{
+		CacheReadInputTokens:       17_649,
+		CacheCreationInputTokens:   822,
+		CacheCreation5mInputTokens: 822,
+	})
+	if hot.InputTokens != 90 || hot.CacheReadInputTokens != 17_649 || hot.CacheCreationInputTokens != 822 {
+		t.Fatalf("unexpected cache-hit usage: %#v", hot)
+	}
+}
+
 func TestPromptCacheTracksRequestsWithoutCacheControl(t *testing.T) {
 	tracker := newPromptCacheTracker(time.Hour)
 	req := &ClaudeRequest{
