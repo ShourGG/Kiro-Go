@@ -227,6 +227,11 @@ type Config struct {
 	// PromptFilterRules is a list of user-defined prompt sanitization rules (regex or line-filter).
 	PromptFilterRules []PromptFilterRule `json:"promptFilterRules,omitempty"`
 
+	// ModelContextWindows optionally pins the context window for a model. Values
+	// are token counts (for example 256000 or 1000000). An omitted model uses
+	// the proxy default of 256K unless the request explicitly opts into 1M.
+	ModelContextWindows map[string]int `json:"modelContextWindows,omitempty"`
+
 	// LogLevel controls verbosity of application logs.
 	// Accepted values: "debug", "info", "warn", "error". Defaults to "info".
 	// Can be overridden by the LOG_LEVEL environment variable.
@@ -1068,6 +1073,54 @@ func GetPromptFilterRules() []PromptFilterRule {
 	rules := make([]PromptFilterRule, len(cfg.PromptFilterRules))
 	copy(rules, cfg.PromptFilterRules)
 	return rules
+}
+
+// GetModelContextWindow returns a configured context window for model.
+// The boolean is false when the model has no explicit operator override.
+func GetModelContextWindow(model string) (int, bool) {
+	cfgLock.RLock()
+	defer cfgLock.RUnlock()
+	if cfg == nil || len(cfg.ModelContextWindows) == 0 {
+		return 0, false
+	}
+	window, ok := cfg.ModelContextWindows[strings.ToLower(strings.TrimSpace(model))]
+	if !ok || window <= 0 {
+		return 0, false
+	}
+	return window, true
+}
+
+// GetModelContextWindows returns a copy suitable for the admin API.
+func GetModelContextWindows() map[string]int {
+	cfgLock.RLock()
+	defer cfgLock.RUnlock()
+	if cfg == nil {
+		return map[string]int{}
+	}
+	result := make(map[string]int, len(cfg.ModelContextWindows))
+	for model, window := range cfg.ModelContextWindows {
+		result[model] = window
+	}
+	return result
+}
+
+// UpdateModelContextWindows persists normalized 256K/1M per-model overrides.
+func UpdateModelContextWindows(windows map[string]int) error {
+	cfgLock.Lock()
+	defer cfgLock.Unlock()
+	normalized := make(map[string]int, len(windows))
+	for model, window := range windows {
+		model = strings.ToLower(strings.TrimSpace(model))
+		if model == "" {
+			continue
+		}
+		if window != 256_000 && window != 1_000_000 {
+			return fmt.Errorf("context window for %q must be 256000 or 1000000", model)
+		}
+		normalized[model] = window
+	}
+	cfg.ModelContextWindows = normalized
+	return Save()
 }
 
 // ThinkingConfig holds settings for AI thinking/reasoning mode.

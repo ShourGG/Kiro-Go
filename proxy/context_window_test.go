@@ -1,6 +1,10 @@
 package proxy
 
-import "testing"
+import (
+	"kiro-go/config"
+	"path/filepath"
+	"testing"
+)
 
 // TestGetContextWindowSize verifies models are classified into the correct
 // context window. This drives the input-token count that clients use to decide
@@ -11,31 +15,35 @@ func TestGetContextWindowSize(t *testing.T) {
 		model string
 		want  int
 	}{
-		{"claude-opus-4.8", 1_000_000},
-		{"claude-opus-4-8", 1_000_000},
-		{"claude-opus-4.7", 1_000_000},
-		{"claude-opus-4.6", 1_000_000},
-		{"claude-sonnet-4.6", 1_000_000},
-		{"claude-opus-4.8-thinking", 1_000_000},
-		{"CLAUDE-OPUS-4.8", 1_000_000},
-		{"claude-opus-5", 1_000_000},
-		{"claude-opus-5-thinking", 1_000_000},
-		{"CLAUDE-OPUS-5", 1_000_000},
-		{"claude-opus-5.1", 1_000_000},
-		{"claude-opus-5-1", 1_000_000},
-		{"claude-sonnet-5", 1_000_000},
-		{"claude-haiku-5", 1_000_000},
-		{"claude-opus-6", 1_000_000},
-		{"claude-opus-4.5", 200_000},
-		{"claude-sonnet-4.5", 200_000},
-		{"claude-sonnet-4", 200_000},
-		{"claude-haiku-4.5", 200_000},
-		{"claude-3-5-sonnet", 200_000},
-		{"unknown-model", 200_000},
+		{"claude-opus-4.8", 256_000},
+		{"claude-opus-5", 256_000},
+		{"claude-sonnet-4.5", 256_000},
+		{"unknown-model", 256_000},
 	}
 	for _, c := range cases {
 		if got := getContextWindowSize(c.model); got != c.want {
 			t.Errorf("getContextWindowSize(%q) = %d, want %d", c.model, got, c.want)
 		}
+	}
+}
+
+func TestContextWindowForAnthropicRequestUsesExplicitOneMillionCapability(t *testing.T) {
+	if got := contextWindowForAnthropicRequest("claude-opus-4-8", "prompt-caching-2024-07-31,context-1m-2025-08-07"); got != 1_000_000 {
+		t.Fatalf("explicit 1M beta = %d, want 1000000", got)
+	}
+	if got := contextWindowForAnthropicRequest("claude-opus-4-8", "prompt-caching-2024-07-31"); got != 256_000 {
+		t.Fatalf("ordinary beta = %d, want 256000", got)
+	}
+}
+
+func TestConfiguredModelContextWindowOverridesDefault(t *testing.T) {
+	if err := config.Init(filepath.Join(t.TempDir(), "config.json")); err != nil {
+		t.Fatalf("init config: %v", err)
+	}
+	if err := config.UpdateModelContextWindows(map[string]int{"claude-opus-4-8": 1_000_000}); err != nil {
+		t.Fatalf("set override: %v", err)
+	}
+	if got := getContextWindowSize("CLAUDE-OPUS-4-8"); got != 1_000_000 {
+		t.Fatalf("configured 1M model = %d, want 1000000", got)
 	}
 }

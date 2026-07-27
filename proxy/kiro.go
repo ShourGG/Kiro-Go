@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -755,57 +754,26 @@ func resolveInputTokenCount(usage KiroUsage, contextInputTokens, estimatedInputT
 	return estimatedInputTokens
 }
 
-// getContextWindowSize returns the context window size (in tokens) for a model.
-//
-// Per Kiro's ListAvailableModels, the 1M-token context window applies to
-// Claude 4.6 and newer (sonnet-4.6, opus-4.6, opus-4.7, opus-4.8, and future
-// 4.x releases), while 4.5 and earlier (opus-4.5, sonnet-4.5, sonnet-4,
-// haiku-4.5) use a 200K window. This value is used to convert the upstream
-// contextUsagePercentage into an absolute input-token count that clients rely
-// on to decide when to compact; an undersized window under-reports tokens and
-// prevents clients from compacting in time.
+// getContextWindowSize returns the operator-selected model window. The
+// compatibility default is 256K: model names alone do not prove that a caller
+// has 1M context entitlement.
 func getContextWindowSize(model string) int {
-	if isLargeContextModel(model) {
-		return 1_000_000
+	if window, ok := config.GetModelContextWindow(model); ok {
+		return window
 	}
-	return 200_000
+	return 256_000
 }
 
-// claudeVersionExtractor matches "claude-<family>-<major>[.<minor>]" (dot or
-// dash form) and is used to classify 1M-window models by version. The minor
-// component is optional so major-only identifiers such as "claude-opus-5"
-// classify correctly instead of falling through to the 200K default.
-var claudeVersionExtractor = regexp.MustCompile(`claude-(?:opus|sonnet|haiku)-(\d+)(?:[.-](\d+))?`)
-
-func isLargeContextModel(model string) bool {
-	m := strings.ToLower(model)
-	if match := claudeVersionExtractor.FindStringSubmatch(m); match != nil {
-		major, errMaj := strconv.Atoi(match[1])
-		if errMaj == nil {
-			// 1M window for any major >= 5 (claude-opus-5, claude-opus-5.1, ...).
-			if major > 4 {
-				return true
-			}
-			// Within Claude 4.x the window depends on the minor version, so an
-			// absent minor (claude-sonnet-4) is treated as 4.0 -> 200K.
-			minor := 0
-			if match[2] != "" {
-				parsed, errMin := strconv.Atoi(match[2])
-				if errMin != nil {
-					return false
-				}
-				minor = parsed
-			}
-			return major == 4 && minor >= 6
+func contextWindowForAnthropicRequest(model, betaHeader string) int {
+	// Anthropic's 1M entitlement is explicit in the beta capability token.
+	// Treat it as request-scoped so a 256K client using the same model name
+	// remains on its own compaction threshold.
+	for _, capability := range strings.Split(strings.ToLower(betaHeader), ",") {
+		if strings.Contains(strings.TrimSpace(capability), "context-1m") {
+			return 1_000_000
 		}
 	}
-	// Fallback substring checks for non-standard identifiers.
-	for _, tag := range []string{"4.6", "4-6", "4.7", "4-7", "4.8", "4-8", "4.9", "4-9"} {
-		if strings.Contains(m, tag) {
-			return true
-		}
-	}
-	return false
+	return getContextWindowSize(model)
 }
 
 func collectUsageMaps(v interface{}, out *[]map[string]interface{}) {
