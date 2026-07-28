@@ -1586,7 +1586,7 @@
     const d = await res.json();
     $('requireApiKey').checked = d.requireApiKey;
     $('allowOverUsage').checked = d.allowOverUsage || false;
-    await Promise.all([loadThinkingConfig(), loadEndpointConfig(), loadProxyConfig(), loadPromptFilter(), loadApiKeys()]);
+    await Promise.all([loadThinkingConfig(), loadEndpointConfig(), loadProxyConfig(), loadCredentialImportConfig(), loadPromptFilter(), loadApiKeys()]);
     refreshCustomSelects();
   }
   async function loadThinkingConfig() {
@@ -1668,6 +1668,32 @@
     const d = await res.json();
     if (d.success) toast(t('settings.proxySaved'), 'success');
     else toast(t('common.saveFailed') + ': ' + (d.error || ''), 'error');
+  }
+  async function loadCredentialImportConfig() {
+    const res = await api('/credential-import');
+    const d = await res.json();
+    $('credentialImportEndpoint').value = location.origin + (d.path || '/api/admin/credentials/kiro-api-key');
+    $('credentialImportKey').value = '';
+    $('credentialImportClearKey').checked = false;
+    $('credentialImportKeyStatus').textContent = d.hasImportKey
+      ? t('credentialImport.keySaved')
+      : t('credentialImport.keyMissing');
+  }
+  async function saveCredentialImportConfig() {
+    const importKey = $('credentialImportKey').value.trim();
+    const clearImportKey = $('credentialImportClearKey').checked;
+    try {
+      const res = await api('/credential-import', {
+        method: 'POST',
+        body: JSON.stringify({ importKey, clearImportKey })
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.success === false) throw new Error(d.error || t('common.saveFailed'));
+      await loadCredentialImportConfig();
+      toast(t('credentialImport.saved'), 'success');
+    } catch (e) {
+      toast((e && e.message) || t('common.saveFailed'), 'error');
+    }
   }
   async function saveRequireApiKey() {
     try {
@@ -3244,6 +3270,7 @@
     $('changePasswordBtn').addEventListener('click', changePassword);
     $('proxyType').addEventListener('change', onProxyTypeChange);
     $('saveProxyBtn').addEventListener('click', saveProxyConfig);
+    $('saveCredentialImportBtn').addEventListener('click', saveCredentialImportConfig);
     $('resetStatsBtn').addEventListener('click', resetStats);
     bindApiKeyEvents();
   }

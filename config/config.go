@@ -209,6 +209,10 @@ type Config struct {
 	// Leave empty to connect directly.
 	ProxyURL string `json:"proxyURL,omitempty"`
 
+	// CredentialImportKey authenticates inbound Kiro API key deliveries.
+	// It is persisted locally but is never returned by the admin API.
+	CredentialImportKey string `json:"credentialImportKey,omitempty"`
+
 	// SanitizeClaudeCodePrompt is kept for backward-compatible JSON loading only.
 	// Migrated to FilterClaudeCode on first load. Do not use directly.
 	SanitizeClaudeCodePrompt bool `json:"sanitizeClaudeCodePrompt,omitempty"`
@@ -1215,6 +1219,32 @@ func UpdateProxySettings(proxyURL string) error {
 	defer cfgLock.Unlock()
 	cfg.ProxyURL = proxyURL
 	return Save()
+}
+
+// GetCredentialImportKey returns the shared secret for inbound deliveries.
+// Callers must not include it in API responses or logs.
+func GetCredentialImportKey() string {
+	cfgLock.RLock()
+	defer cfgLock.RUnlock()
+	if cfg == nil {
+		return ""
+	}
+	return cfg.CredentialImportKey
+}
+
+// UpdateCredentialImportKey persists the inbound delivery shared secret.
+func UpdateCredentialImportKey(importKey string) error {
+	importKey = strings.TrimSpace(importKey)
+
+	cfgLock.Lock()
+	defer cfgLock.Unlock()
+	previousKey := cfg.CredentialImportKey
+	cfg.CredentialImportKey = importKey
+	if err := Save(); err != nil {
+		cfg.CredentialImportKey = previousKey
+		return err
+	}
+	return nil
 }
 
 // GetAllowOverUsage returns whether over-usage is allowed when account quota is exhausted.

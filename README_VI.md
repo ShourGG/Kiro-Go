@@ -111,6 +111,21 @@ curl -X POST http://localhost:8080/admin/api/auth/credentials \
 
 Tài khoản API Key gọi Kiro CLI runtime (`https://runtime.{region}.kiro.dev/`) với `tokentype: API_KEY`. Chúng bỏ qua OAuth refresh và không dùng `profileArn`.
 
+### Nhận Kiro API Key được gửi tự động
+
+Trong **Cài đặt - Bộ nhận Kiro API Key**, lưu một khóa xác thực riêng cho bộ nhận, sau đó cung cấp URL nhận hiển thị trên trang và khóa đó cho bên gửi. Endpoint không cần cookie quản trị; nó xác thực `x-credential-import-key` và tự động tạo tài khoản API Key đã bật sau yêu cầu hợp lệ.
+
+Định dạng gửi:
+
+```bash
+curl -X POST https://your-kiro-go.example/api/admin/credentials/kiro-api-key \
+  -H "Content-Type: application/json" \
+  -H "x-credential-import-key: <import-key>" \
+  -d '{"kiroApiKey":"ksk_your_key"}'
+```
+
+Lần nhận đầu trả về `{"success":true,"created":true,"id":"..."}`. Gửi lại cùng một Key sẽ trả về idempotent `{"success":true,"created":false}` và không tạo tài khoản trùng. Phản hồi API và log không hiển thị Kiro API Key hoặc khóa xác thực bộ nhận.
+
 ## Chế độ Thinking
 
 Thêm hậu tố (mặc định `-thinking`) vào tên mô hình, ví dụ `claude-sonnet-4.5-thinking`. Các yêu cầu tương thích Claude có cấu hình `thinking` ở top-level như `{"type":"enabled","budget_tokens":2048}` hoặc `{"type":"adaptive"}` cũng tự bật chế độ thinking. Cấu hình định dạng đầu ra trong bảng quản trị tại Cài đặt - Chế độ Thinking.

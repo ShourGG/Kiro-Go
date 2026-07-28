@@ -143,6 +143,21 @@ curl -X POST http://localhost:8080/admin/api/auth/credentials \
 
 API Key 账号会走 Kiro CLI runtime（`https://runtime.{region}.kiro.dev/`），请求头带 `tokentype: API_KEY`，无需 OAuth 刷新，也不使用 `profileArn`。
 
+### 接收自动投递的 Kiro API Key
+
+在「设置 - Kiro API Key 接收接口」保存独立的接收鉴权密钥，然后把页面显示的接收 URL 和该密钥交给投递方。接收接口不需要管理 Cookie，只验证 `x-credential-import-key`，请求成功后会自动新增并启用 API Key 账号。
+
+投递格式：
+
+```bash
+curl -X POST https://your-kiro-go.example/api/admin/credentials/kiro-api-key \
+  -H "Content-Type: application/json" \
+  -H "x-credential-import-key: <import-key>" \
+  -d '{"kiroApiKey":"ksk_your_key"}'
+```
+
+首次接收返回 `{"success":true,"created":true,"id":"..."}`。同一个 Key 重复投递会幂等返回 `{"success":true,"created":false}`，不会重复创建账号。API 响应和日志均不回显 Kiro API Key 或接收鉴权密钥。
+
 ## 思考模式
 
 在模型名后加后缀（默认 `-thinking`）即可启用，例如 `claude-sonnet-4.5-thinking`。Claude 兼容请求如果带有顶层 `thinking` 配置，例如 `{"type":"enabled","budget_tokens":2048}` 或 `{"type":"adaptive"}`，也会自动启用 thinking 模式。输出格式可在管理面板「设置 - Thinking 模式」中配置。

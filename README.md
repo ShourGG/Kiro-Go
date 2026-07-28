@@ -143,6 +143,21 @@ curl -X POST http://localhost:8080/admin/api/auth/credentials \
 
 API Key accounts call the Kiro CLI runtime (`https://runtime.{region}.kiro.dev/`) with `tokentype: API_KEY`. They skip OAuth refresh and do not use `profileArn`.
 
+### Receive Automatically Delivered Kiro API Keys
+
+Under **Settings - Kiro API Key Receiver**, save a dedicated receiver authentication key, then give the displayed receiver URL and that key to the sender. The receiver does not require an admin cookie. It validates `x-credential-import-key` and automatically creates an enabled API Key account after a valid request.
+
+Delivery format:
+
+```bash
+curl -X POST https://your-kiro-go.example/api/admin/credentials/kiro-api-key \
+  -H "Content-Type: application/json" \
+  -H "x-credential-import-key: <import-key>" \
+  -d '{"kiroApiKey":"ksk_your_key"}'
+```
+
+The first delivery returns `{"success":true,"created":true,"id":"..."}`. Repeated delivery of the same key is idempotent and returns `{"success":true,"created":false}` without creating another account. API responses and logs do not echo the Kiro API Key or receiver authentication key.
+
 ## Thinking Mode
 
 Append a suffix (default `-thinking`) to the model name, e.g. `claude-sonnet-4.5-thinking`. Claude-compatible requests that include a top-level `thinking` config such as `{"type":"enabled","budget_tokens":2048}` or `{"type":"adaptive"}` also enable thinking mode automatically. Configure output format in the admin panel under Settings - Thinking Mode.

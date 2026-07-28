@@ -4,8 +4,31 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestCredentialImportKeyPersists(t *testing.T) {
+	cfgFile := filepath.Join(t.TempDir(), "config.json")
+	if err := Init(cfgFile); err != nil {
+		t.Fatalf("init config: %v", err)
+	}
+	const importKey = "test-import-key"
+	if err := UpdateCredentialImportKey(importKey); err != nil {
+		t.Fatalf("update credential import key: %v", err)
+	}
+	if got := GetCredentialImportKey(); got != importKey {
+		t.Fatalf("import key = %q, want %q", got, importKey)
+	}
+
+	raw, err := os.ReadFile(cfgFile)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !strings.Contains(string(raw), `"credentialImportKey"`) {
+		t.Fatalf("credential import key was not persisted: %s", raw)
+	}
+}
 
 func TestNormalizeAPIKeyAccountPipeRegionAndMachineId(t *testing.T) {
 	account := Account{
